@@ -1,0 +1,70 @@
+[hardware]
+logical_processors = 16
+total_ram_gib = 32
+reserved_system_ram_gib = 3
+global_experiment_ram_gib = 24
+max_concurrent_jobs = 12
+threads_per_job = 1
+
+[parallelism]
+small_max_jobs = 12
+medium_max_jobs = 12
+large_max_jobs = 12
+
+[memory_reservations]
+# Per-process floors for M=1,...,8, including initialization/compilation.
+# Arrays are fallback floors for unmeasured configurations. Qualified solver/size
+# calibration replaces the fallback floor, while retaining analytic RDP estimates.
+calibrated_min_gib = 1.0
+irbb_gib_by_tests = [1.25, 1.25, 1.25, 1.25, 1.5, 1.5, 2.0, 2.0]
+original_gib_by_tests = [1.25, 1.25, 1.25, 1.5, 2.0, 3.0, 6.0, 12.0]
+corrected_gib_by_tests = [1.25, 1.25, 1.5, 2.0, 3.0, 6.0, 12.0, 16.0]
+
+[limits]
+time_seconds = 3600
+per_job_memory_gib = 16
+initialization_seconds = 600
+validation_seconds = 300
+termination_grace_seconds = 3
+
+[experiments]
+min_tests = 1
+max_tests = 8
+instances_per_size = 5
+original_seed_indices = [1, 2, 3, 4, 5]
+informative_seeds = [7, 19, 29, 41, 53]
+informative_profile = "standard"
+
+[execution]
+target_concurrent_jobs = 10
+run_on_setup = false
+resume_completed = true
+poll_seconds = 0.25
+tree_scan_seconds = 0.5
+queue_notice_seconds = 30
+idle_timeout_seconds = 60
+memory_calibration = "experiments/phase4_extended/memory_calibration_v2.json"
+warmup = true
+output_directory = "experiments/results/phase4_extended"
+manifest = "experiments/phase4_extended/manifest.json"
+cplex_project = "environments/cplex"
+solver_config = "experiments/phase4_extended/cplex.toml"
+
+# Conservative, editable admission estimates, not measured memory requirements.
+# Includes dense Julia/JuMP representations, coefficient storage and solver copies.
+[memory_estimates]
+rss_growth_margin_gib = 0.125
+base_gib = 0.75
+bytes_per_variable = 768
+bytes_per_matrix_term = 32
+bytes_per_coefficient = 16
+safety_factor = 1.25
+observed_safety_factor = 1.25
+censored_safety_factor = 1.5
+observed_margin_gib = 0.25
+minimum_samples = 3
+reservation_quantum_gib = 0.25
+
+[tolerances]
+absolute = 1e-7
+relative = 1e-9

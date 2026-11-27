@@ -1,5 +1,5 @@
 using Pkg,TOML
-root=dirname(@__DIR__)
+root=normpath(joinpath(@__DIR__,".."))
 envdir=joinpath(root,"environments","cplex")
 mkpath(envdir)
 project=TOML.parsefile(joinpath(root,"Project.toml"))

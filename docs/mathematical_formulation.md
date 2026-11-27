@@ -106,7 +106,7 @@ No CVaR or general signed-coefficient shortcut is asserted.
 The sequential Oil specialization preserves these physical kernels and utility
 conventions while making testing rows depend on prior reports. Its policy
 representation, exact reference, two conservative bounds and their preserved
-policy embeddings are specified in [sequential_oil.md](sequential_oil.md).
+policy embeddings are specified in [sequential_oil.md](../problems/sequential_oil_wildcatter/docs/sequential_oil.md).
 
 ## Partial policies and causal relaxation
 

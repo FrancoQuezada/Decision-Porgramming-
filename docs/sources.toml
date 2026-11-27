@@ -1,0 +1,36 @@
+checked_date = "2026-10-30"
+
+[[papers]]
+id = "salo2022"
+url = "https://doi.org/10.1016/j.ejor.2021.12.013"
+local_path = "local_archive/references/papers/Salo_Andelmin_Oliveira_2022_Decision_Programming.pdf"
+sha256 = "2f17b7009c1155c3973c076fc057db0cdb5c62da499de34fd85944aed9cbe7e6"
+provenance = "User supplied; local SHA-256 verified"
+
+[[papers]]
+id = "terho2026v2"
+url = "https://arxiv.org/pdf/2601.08460v2"
+local_path = "local_archive/references/papers/Terho_Oliveira_Salo_Munari_2026_RDP.pdf"
+sha256 = "ca39a84ca024cc15cc63dd415d5209b714a496edcf429e73953e80735e0ca5ea"
+provenance = "User supplied; byte-identical to downloaded arXiv v2"
+
+[[papers]]
+id = "ma2024v1"
+url = "https://arxiv.org/pdf/2407.10669v1"
+local_path = "external/papers/Ma_et_al_2024.pdf"
+sha256 = "796477384ac2aa0daaacf9bb533b121362b2f7fd90bba023ec85ec2c9a418860"
+provenance = "Downloaded from arXiv; local research reference, ignored by Git"
+
+[[papers]]
+id = "yuan2010"
+url = "https://raw.githubusercontent.com/mlresearch/r8/main/assets/yuan10a/yuan10a.pdf"
+local_path = "external/papers/Yuan_Wu_Hansen_2010.pdf"
+sha256 = "552ceb9761c7183fab0dc6d417f15b3f06b2abea66ce25bd555a93b44294a088"
+provenance = "Downloaded from conference proceedings; local reference, ignored by Git"
+
+[[papers]]
+id = "khaled2013"
+url = "https://raw.githubusercontent.com/mlresearch/r11/main/assets/khaled13a/khaled13a.pdf"
+local_path = "external/papers/Khaled_Yuan_Hansen_2013.pdf"
+sha256 = "3b2c9cdcc4cf591eb50b764e38dd341a574351ef44d76b557d2ace5c916ed617"
+provenance = "Downloaded from conference proceedings; local reference, ignored by Git"

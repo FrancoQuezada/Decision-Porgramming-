@@ -88,18 +88,5 @@ function foreach_policy(f,id,p::PartialPolicy=PartialPolicy(); max_policies=1_00
     visit(1)
 end
 
-"""Non-probing maintenance D1 → X, then D2. D2 observes D1 but not X."""
-function maintenance_instance(; seed=0)
-    rng=Xoshiro(seed)
-    # Rational transition probabilities depend on the earlier maintenance action.
-    failure_no=rand(rng,35:65)//100
-    failure_yes=rand(rng,5:20)//100
-    kernel=[1-failure_no failure_no; 1-failure_yes failure_yes]
-    nodes=AbstractIDNode[DecisionNode(:maintain,2,Int[]),ChanceNode(:failure,2,[1],kernel),
-        DecisionNode(:operate,2,[1])]
-    InfluenceDiagramInstance(nodes,[UtilityFactor([1],[0,-8]),
-        UtilityFactor([2,3],[30 3;-70 3])])
-end
-
 export ChanceNode, DecisionNode, UtilityFactor, InfluenceDiagramInstance, Policy, PartialPolicy
-export policy_keys, validate_policy, foreach_policy, maintenance_instance
+export policy_keys, validate_policy, foreach_policy

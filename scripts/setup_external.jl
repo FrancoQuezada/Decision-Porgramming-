@@ -1,6 +1,6 @@
 using TOML
 
-root=dirname(@__DIR__)
+root=normpath(joinpath(@__DIR__,".."))
 lock=TOML.parsefile(joinpath(root,"external.lock.toml"))
 for key in sort(collect(keys(lock)))
     ref=lock[key]; dest=joinpath(root,ref["path"])

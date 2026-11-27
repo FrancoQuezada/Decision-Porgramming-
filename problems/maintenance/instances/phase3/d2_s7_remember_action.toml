@@ -1,0 +1,35 @@
+format = "finite-id-exact-v1"
+
+[metadata]
+generator = "maintenance-chain-v1"
+information = "remember_action"
+repeated = true
+seed = 7
+stages = 2
+
+[[nodes]]
+information = []
+kind = "decision"
+name = "D1"
+states = 2
+[[nodes]]
+dimensions = [2, 2]
+kind = "chance"
+name = "X1"
+parents = [1]
+states = 2
+values = ["14//25", "4//5", "11//25", "1//5"]
+[[nodes]]
+information = [1]
+kind = "decision"
+name = "D2"
+states = 2
+
+[[utilities]]
+dimensions = [2]
+scope = [1]
+values = ["0//1", "-8//1"]
+[[utilities]]
+dimensions = [2, 2]
+scope = [2, 3]
+values = ["30//1", "-70//1", "3//1", "3//1"]

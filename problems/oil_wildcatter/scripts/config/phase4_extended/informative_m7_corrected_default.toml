@@ -1,0 +1,20 @@
+# Dedicated campaign. Inherit frozen inputs, solver parameters, warm-up,
+# tolerances, initialization/validation watchdogs and timing conventions.
+base_config = "experiments/phase4_extended/config.toml"
+output_directory = "experiments/results/phase4_informative_m7_corrected_default"
+
+[selection]
+dataset = "informative"
+profile = "standard"
+tests = 7
+seeds = [7, 19, 29, 41, 53]
+algorithm = "corrected"
+solver_configuration = "CPLEX-Default"
+
+[resources]
+max_concurrent_jobs = 2
+per_job_memory_gib = 10
+global_experiment_ram_gib = 20
+threads_per_job = 1
+time_seconds = 3600
+memory_enforcement = "cgroup_v2"

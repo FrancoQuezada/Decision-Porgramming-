@@ -29,3 +29,11 @@ Read `RESEARCH_BACKGROUND.md` completely before editing code. Treat it as resear
 5. Extended research algorithms **only after** mathematical validation.
 
 Do not create a remote repository or push changes without explicit authorization.
+
+## Problem-oriented repository
+
+- Keep a single Julia package. Put shared finite-diagram operations in `src/`, and place problem models, algorithms, generators, drivers, tests and method notes in the corresponding `problems/<name>/` directory. The Oil physical representation and RJT builder serve both Oil problems.
+- Use `test/runtests.jl` as the Julia validation entry point. Changes to package sources must be covered by campaign source fingerprints. Run source-dependent tests with the separately pinned references.
+- Treat `local_archive/` as immutable evidence. Use `experiments/` for runtime inputs and new output directories. Preserve historical records and their checksums. Record the cohort, solver settings, timing scope, input identity and physical certification before combining observations.
+- Update `docs/STATUS.md` and the problem result READMEs when new evidence arrives. Keep cited external tables apart from local observations. Publish original instance catalogs and recovery mechanisms where redistribution permission is undetermined. Keep raw third-party inputs, local settings and source checkouts outside Git.
+- Use the existing publication allowlist. Review tracked removals as well as new files. Leave commits and remote publication to the owner unless separately authorized.

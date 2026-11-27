@@ -1,0 +1,12 @@
+# Launch the complete campaign from the repository root:
+# julia --project=. scripts/phase4_irbb_scalability/benchmark.jl
+# The launcher generates inputs and runs only when explicitly invoked.
+base_config = "experiments/phase4_extended/config.toml"
+sizes = [10, 12, 14, 16, 18, 20]
+input_directory = "experiments/phase4_irbb_scalability"
+output_directory = "experiments/results/phase4_irbb_scalability"
+
+# Inherit N=5, seeds [7,19,29,41,53], standard informative profile, warm-up,
+# one thread, 3600-second solve budget, resource controls and tolerances.
+# The standard generator call remains generate_oil(m, seed; accuracy=.8).
+# Unmeasured sizes retain the M=8 IRBB reservation floor and existing RSS guards.
