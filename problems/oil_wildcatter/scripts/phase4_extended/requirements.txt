@@ -1,3 +1,0 @@
-# Python 3.10 needs toml; Python 3.11+ uses standard-library tomllib instead.
-toml==0.10.2; python_version < "3.11"
-matplotlib==3.10.8

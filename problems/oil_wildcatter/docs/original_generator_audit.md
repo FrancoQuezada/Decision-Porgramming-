@@ -72,7 +72,7 @@ The original RDP function additionally has two source issues:
    One-hot drilling constraints for different report histories likewise repeat
    the first history rather than fixing each requested history.
 
-Run `julia --project=. problems/oil_wildcatter/scripts/audit_original_formulation.jl`. This executes the
+The archived `scripts/audit_original_formulation.jl` executed the
 original function body, with only the solver assignment and solve-call monitoring
 adapted in its AST. No variables, coefficients, constraints or state ranges are
 fixed. On all nine independent informative inputs (M=1,2,3; seeds 11,25,26), its
@@ -109,7 +109,7 @@ enumeration/IRBB/independent-RDP comparison retains its `1e-7`/`1e-9` tolerances
 
 ## Baseline execution and scientific consequence
 
-`scripts/reproduce_paper.jl` loads the original RDP function at runtime, maps
+The archived `scripts/reproduce_paper.jl` loaded the original RDP function at runtime and mapped
 Gurobi's solver settings to HiGHS, and runs M=1,2,3 on each first supplied seed.
 It also reconstructs the original DP/RJT input assignments using the pinned
 package, and executes that package on properly charged common inputs separately.

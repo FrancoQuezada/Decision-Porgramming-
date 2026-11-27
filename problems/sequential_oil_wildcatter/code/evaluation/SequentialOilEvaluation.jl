@@ -34,36 +34,6 @@ function optimize_sequential_drilling(x::OilInstance, testing::AbstractDict)
     (value=v,policy=SequentialOilPolicy(Dict{SequentialOilKey,Bool}(testing),rule))
 end
 
-"""Minimum exact expected testing cost over all completions of a partial policy.
-
-The recursion retains the original information structure. At an unfixed row it
-chooses `skip` or `test` using only that row's observed history. Consequently the
-result is the minimum testing cost of an original feasible completion, not an
-information-relaxed surrogate.
-"""
-function minimum_sequential_testing_cost(x::OilInstance, p::PartialSequentialOilPolicy)
-    validate_sequential_testing(x,p.actions)
-    beta=[sum(x.prior[o]*x.geology[o,s] for o in eachindex(x.prior))
-        for s in axes(x.geology,2)]
-    function backward(i,h,likelihood)
-        i>ntests(x) && return zero(Exact)
-        key=(i,h)
-        choices=haskey(p.actions,key) ? (p.actions[key],) : (false,true)
-        best=nothing
-        for action in choices
-            value=if action
-                x.costs[i]*sum(beta .* likelihood)+sum(backward(i+1,(h...,r),
-                    likelihood .* x.reports[i,:,r]) for r in axes(x.reports,3))
-            else
-                backward(i+1,(h...,0),likelihood)
-            end
-            (isnothing(best) || value<best) && (best=value)
-        end
-        best
-    end
-    backward(1,(),ones(Exact,size(x.geology,2)))
-end
-
 """Independent physical evaluation: traverse the causal process for each O,S.
 Does not use alpha, the drilling optimizer, portfolio values or the DP reference.
 """
@@ -125,4 +95,4 @@ function solve_sequential_dp(x::OilInstance, p::PartialSequentialOilPolicy=Parti
     SearchResult(v,policy,v,v,:optimal_exact,0.,(time_ns()-start)/1e9,stats)
 end
 
-export optimize_sequential_drilling, minimum_sequential_testing_cost, solve_sequential_dp
+export optimize_sequential_drilling, solve_sequential_dp

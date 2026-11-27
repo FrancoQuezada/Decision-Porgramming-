@@ -14,6 +14,9 @@
 !/scripts/
 !/scripts/*.py
 !/scripts/*.jl
+!/scripts/campaign/
+!/scripts/campaign/*.py
+!/scripts/campaign/*.jl
 !/test/
 !/test/*.jl
 !/docs/
@@ -27,6 +30,7 @@
 !/environments/cplex/campaign.toml
 !/paper/
 !/paper/main.tex
+!/paper/oil_results.tex
 !/paper/figures/
 !/paper/figures/.gitkeep
 
@@ -40,8 +44,6 @@
 !/problems/*/scripts/**/README.md
 !/problems/*/scripts/**/requirements.txt
 !/problems/*/scripts/config/**/*.toml
-!/problems/oil_wildcatter/scripts/config/phase4_extended/manifest.json
-!/problems/oil_wildcatter/scripts/config/phase4_extended/memory_calibration_v2.json
 !/problems/*/test/**/*.py
 !/problems/*/test/**/*.jl
 !/problems/oil_wildcatter/test/fixtures/prototype*.toml

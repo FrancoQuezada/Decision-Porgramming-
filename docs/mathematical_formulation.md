@@ -76,37 +76,25 @@ Subtracting proves the bound. `V(A)` is a feasible incumbent candidate. At a lea
 (2024), Lemmas 1–2; it is not a new generic-DP theorem. Ma's stated feasible
 lower bound selects all allowed tests; selecting A is another feasible completion.
 
-## Independent RDP specialization
+## Active Oil RDP formulations
 
-Terho et al., equations (6), (8a)–(8f): observable nodes are all decisions and all
-chance nodes appearing in some decision's information. Hidden O,S are summed
-into expected utility coefficients. In Oil, a report tuple r (including N/A)
-determines its portfolio T(r). Remove only segments violating availability.
-Let `k` index these tuples and `d∈{no,drill}`. The variables are `y[k,d]∈[0,1]`,
-binary `z_test[i,a]`, binary `z_drill[k,d]`.
+Terho et al., equations (6), (8a)–(8f), sum hidden O and S into the expected-utility
+coefficients of observable state assignments. Both active Oil implementations
+retain every test-action and report combination, including structural zeros.
+Binary variables encode one allowed action per decision history. The continuous
+segment variables are bounded by grouped compatibility inequalities and a
+capacity of one per complete report tuple. The ex-ante test rows have empty
+information sets. A sequential test row is indexed by the preceding reports.
 
-```
-∑_a z_test[i,a] = 1;             ∑_d z_drill[k,d] = 1
-y[k,d] ≤ z_drill[k,d]
-∑_{k: availability(k,i)=a,d} y[k,d] ≤ |K(i,a)| z_test[i,a]
-∑_d y[k,d] ≤ 1.
-```
+The positive translation is `1 - min(0,min_o u_drill(o)) + sum_i c_i`. Positive
+coefficients activate each compatible report segment with positive mass. Its
+mass under the fixed policy sums to one, so subtracting the shift once
+recovers the unshifted objective. Physical policy evaluation keeps the original
+kernels and additive test costs in exact arithmetic. The RDP solver certificate
+is numerical.
 
-These are (8b)–(8f) after structural-zero elimination. Gamma for drilling is 1;
-Gamma for a test action is the number of matching report tuples: (8c) bounds
-their total activation by that number. These need not be the strongest Gamma.
-The coefficient includes the **net** utility plus a constant
-`shift = 1 - min(0,min_o u_drill(o)) + sum_i c_i`, so every possible full-path
-utility is at least one. Nonnegative coefficients activate all compatible
-positive-probability tuples. Their physical probability mass is one; subtracting
-the shift recovers the unshifted objective. Structural-zero histories can have
-zero coefficients and arbitrary policy actions without changing physical value.
-No CVaR or general signed-coefficient shortcut is asserted.
-
-The sequential Oil specialization preserves these physical kernels and utility
-conventions while making testing rows depend on prior reports. Its policy
-representation, exact reference, two conservative bounds and their preserved
-policy embeddings are specified in [sequential_oil.md](../problems/sequential_oil_wildcatter/docs/sequential_oil.md).
+See the [four source repairs to ex-ante Corrected RDP](../problems/oil_wildcatter/docs/phase4_source_corrections.md)
+and [dense sequential RDP and RJT](../problems/sequential_oil_wildcatter/docs/sequential_oil.md).
 
 ## Partial policies and causal relaxation
 

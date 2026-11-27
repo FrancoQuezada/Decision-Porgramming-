@@ -232,7 +232,7 @@ como fases independientes.
 La validación existente en [`test/runtests.jl`](../../../test/runtests.jl) compara
 IR-B&B con `enumerate_oil`, que recalcula las contribuciones conjuntas de $O,S$
 sin usar los coeficientes `alpha` ni la caché del oráculo. También compara con
-una especialización independiente RDP en JuMP/HiGHS sobre la misma entrada.
+la formulación RDP Corrected con HiGHS sobre la misma entrada cuando está disponible la referencia fijada.
 Las políticas recuperadas se reevalúan físicamente con `evaluate_policy`.
 
 `validate_probing_bounds` recorre las $3^M$ asignaciones parciales posibles

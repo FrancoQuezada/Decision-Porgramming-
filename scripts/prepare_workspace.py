@@ -19,9 +19,6 @@ def install(src, dest):
 
 
 def main():
-    for src in (EX / "scripts/config").glob("*/*"):
-        install(src, ROOT / "experiments" / src.relative_to(EX / "scripts/config"))
-    install(ROOT / "environments/cplex/campaign.toml", ROOT / "experiments/phase4_extended/cplex.toml")
     install(ROOT / "problems/maintenance/scripts/config/phase3.toml", ROOT / "experiments/configurations/phase3.toml")
     for problem in (EX, SEQ):
         folder = problem / "instances/informative"

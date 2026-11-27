@@ -1,13 +1,9 @@
-"""Single-mode Linux process scheduler. Importing this module never starts work."""
-import argparse
+"""Shared Linux scheduler for isolated Oil benchmark workers."""
 import contextlib
 import ctypes
 import fcntl
-import hashlib
 import json
-import math
 import os
-import platform
 from pathlib import Path
 import signal
 import subprocess
@@ -19,18 +15,15 @@ try:
 except ImportError:
     import toml
 
-from prepare import digest, prepare
-from worker_contract import THREAD_ENV, command_for_job
-from scheduling import admission_details, explain_block, reservation_details, launch_memory
+from scheduling import GIB, admission_details, explain_block, launch_memory
 from resource_monitor import ProcessTreeSampler
 import protocol as campaign_protocol
 
-ROOT = Path(__file__).resolve().parents[4]
-GIB = 1024 ** 3
-CONFIG = ROOT / 'experiments/phase4_extended/config.toml'
-RETRYABLE = {'INTERRUPTED'}
-FAILED = {'ERROR', 'WORKER_EXIT', 'INITIALIZATION_TIMEOUT', 'VALIDATION_TIMEOUT'}
-
+ROOT = Path(__file__).resolve().parents[2]
+THREAD_ENV = {k: "1" for k in ("JULIA_NUM_THREADS", "OPENBLAS_NUM_THREADS",
+    "OMP_NUM_THREADS", "MKL_NUM_THREADS", "VECLIB_MAXIMUM_THREADS", "BLIS_NUM_THREADS")}
+RETRYABLE = {"INTERRUPTED"}
+FAILED = {"ERROR", "WORKER_EXIT", "INITIALIZATION_TIMEOUT", "VALIDATION_TIMEOUT"}
 
 def read_toml(path):
     return toml.loads(Path(path).read_text())
@@ -51,125 +44,6 @@ def atomic_json(path, value):
         os.fsync(fd)
     finally:
         os.close(fd)
-
-
-def load_config(path):
-    c = read_toml(path)
-    h, p, lim, e = (c[k] for k in ('hardware', 'parallelism', 'limits', 'execution'))
-    if h['threads_per_job'] != 1 or not 1 <= h['max_concurrent_jobs'] <= 12:
-        raise ValueError('One thread per job and at most twelve workers are mandatory')
-    for tier in ('small','medium','large'):
-        if not 1 <= p[tier + '_max_jobs'] <= 12:
-            raise ValueError(f'{tier} concurrency must be between 1 and 12')
-    for algorithm in ('original','corrected','irbb'):
-        values=c['memory_reservations'][algorithm+'_gib_by_tests']
-        if len(values)!=8 or any(not math.isfinite(v) or not 0<v<=lim['per_job_memory_gib'] for v in values):
-            raise ValueError('Method reservations require eight positive finite values within per-job budget')
-    if not 0 < lim['per_job_memory_gib'] <= 16:
-        raise ValueError('Per-job memory must be at most 16 GiB')
-    if not 0 < h['global_experiment_ram_gib'] <= 24:
-        raise ValueError('Global experimental memory must be at most 24 GiB')
-    if not math.isfinite(h['reserved_system_ram_gib']) or h['reserved_system_ram_gib']<3:
-        raise ValueError('At least 3 GiB of available memory must remain for the system')
-    if not isinstance(e['target_concurrent_jobs'],int) or not 1<=e['target_concurrent_jobs']<=12:
-        raise ValueError('Target concurrency must be an integer between 1 and 12')
-    if h['global_experiment_ram_gib'] + h['reserved_system_ram_gib'] > h['total_ram_gib']:
-        raise ValueError('Configured RAM budgets exceed hardware RAM')
-    if h['logical_processors'] < h['max_concurrent_jobs']:
-        raise ValueError('Worker count exceeds configured processors')
-    if not 1 <= c['experiments']['min_tests'] <= c['experiments']['max_tests'] <= 8:
-        raise ValueError('Supported range is M=1..8')
-    if c['experiments']['instances_per_size'] != 5 or e['run_on_setup'] or not e['resume_completed']:
-        raise ValueError('Require N=5, run_on_setup=false and resume_completed=true')
-    if not 0 < e['poll_seconds'] <= 1 or lim['time_seconds'] <= 0:
-        raise ValueError('Positive time limit and polling interval <=1s required')
-    if not e['poll_seconds']<=e['tree_scan_seconds']<=1:
-        raise ValueError('Process-tree discovery must be between poll_seconds and 1 second')
-    if not 0<c['memory_reservations']['calibrated_min_gib']<=lim['per_job_memory_gib']:
-        raise ValueError('Invalid calibrated reservation floor')
-    for key in ('initialization_seconds', 'validation_seconds', 'termination_grace_seconds'):
-        if lim[key] <= 0:
-            raise ValueError(f'{key} must be positive')
-    if e['idle_timeout_seconds']<=0 or e['queue_notice_seconds']<=0:
-        raise ValueError('Idle timeout and queue notice interval must be positive')
-    for k, v in c['memory_estimates'].items():
-        if v <= 0:
-            raise ValueError(f'Memory estimate {k} must be positive')
-    solver = read_toml(ROOT / e['solver_config'])
-    if solver['common'].get('CPXPARAM_Threads') != 1:
-        raise ValueError('CPLEX must use one optimization thread')
-    for name in ('CPLEX-PaperStyle', 'CPLEX-Default'):
-        if solver[name].get('CPXPARAM_Threads', 1) != 1:
-            raise ValueError('Solver configurations cannot override the thread limit')
-    evidence_path=ROOT/e['memory_calibration']
-    evidence=json.loads(evidence_path.read_text())
-    if evidence.get('schema')!='phase4-memory-evidence-v2':
-        raise ValueError('Unknown memory-calibration schema')
-    # The distributed calibration is the frozen historical configuration. Independently
-    # verify raw observations wherever present; custom calibrations require all sources.
-    frozen = digest(evidence_path) == 'de79e2cc28d1c48dcff440587c5243b29f80f7ec5f680026c92d3fa7c0942394'
-    for path,expected in evidence['sources'].items():
-        if frozen and not (ROOT/path).exists():
-            continue
-        if digest(ROOT/path)!=expected:
-            raise ValueError('Memory-calibration source checksum changed: '+path)
-    c['_memory_calibration']=dict(evidence,file_sha256=digest(evidence_path))
-    campaign_protocol.scientific_configuration(c)  # Unknown settings fail closed.
-    return c
-
-
-def tier_of(m):
-    return 'small' if m <= 3 else 'medium' if m == 4 else 'large'
-
-
-def model_estimate(instance, algorithm, c):
-    if algorithm == 'irbb':
-        return {}
-    m = instance['tests']
-    r = instance['states'] if algorithm == 'original' else instance['reports'] + 1
-    y = 2 * (2 * r) ** m
-    variables = y + 2 * r ** m + 2 * m
-    terms = 2 * r ** (2 * m) + (m + 1) * y if algorithm == 'original' else (m + 2) * y
-    e = c['memory_estimates']
-    memory = math.ceil(e['safety_factor'] * (e['base_gib'] * GIB +
-                       e['bytes_per_variable'] * variables +
-                       e['bytes_per_matrix_term'] * terms + e['bytes_per_coefficient'] * y))
-    return dict(estimated_variables=variables, estimated_constraints=4 * r ** m + 3 * m,
-                estimated_matrix_terms=terms, estimated_memory_bytes=memory)
-
-
-def make_jobs(manifest, c):
-    jobs = []
-    selected = []
-    for instance in manifest['instances']:
-        e = c['experiments']
-        if not e['min_tests'] <= instance['tests'] <= e['max_tests']:
-            continue
-        selected.append(instance)
-        if instance['dataset'] == 'original':
-            if instance['seed_index'] not in e['original_seed_indices'] or instance['profile'] != 'original':
-                raise ValueError('Manifest selection differs from configuration; run prepare')
-        elif instance['dataset'] == 'informative':
-            if instance['seed'] not in e['informative_seeds'] or instance['profile'] != 'standard':
-                raise ValueError('Manifest selection differs from configuration; run prepare')
-        else:
-            raise ValueError('Unexpected dataset in manifest')
-        for algorithm in ('original', 'corrected', 'irbb'):
-            for solver in (('none',) if algorithm == 'irbb' else ('CPLEX-PaperStyle', 'CPLEX-Default')):
-                job = dict(instance, algorithm=algorithm, solver_configuration=solver,
-                           job_id=f"{instance['instance_id']}__{algorithm}__{solver}",
-                           tier=tier_of(instance['tests']))
-                job.update(model_estimate(instance, algorithm, c))
-                job.update(reservation_details(job,c))
-                jobs.append(job)
-    for dataset in ('original', 'informative'):
-        for m in range(c['experiments']['min_tests'], c['experiments']['max_tests'] + 1):
-            group = [i for i in selected if i['dataset'] == dataset and i['tests'] == m]
-            if len(group) != 5 or len({i['seed'] for i in group}) != 5:
-                raise ValueError(f'Manifest must contain five distinct seeds for {dataset}, M={m}')
-    if len({j['job_id'] for j in jobs}) != len(jobs):
-        raise ValueError('Duplicate job identifiers')
-    return sorted(jobs, key=lambda j: (j['tests'], j['instance_id'], j['algorithm'], j['solver_configuration']))
 
 
 def permanent_exclusion(job, c):
@@ -235,23 +109,6 @@ def stop_process(proc, grace):
         with contextlib.suppress(ProcessLookupError):
             os.killpg(proc.pid, signal.SIGKILL)
         proc.wait()
-
-
-def fingerprint(c, manifest):
-    return campaign_protocol.build_fingerprint(ROOT,c,manifest)
-
-
-def environment_record(c):
-    def git(repo, *args):
-        return subprocess.check_output(['git','-C',str(repo),*args],text=True).strip()
-    return dict(python=sys.version, platform=platform.platform(), cpu_logical_processors=os.cpu_count(),
-                cpu_model=next((line.split(':',1)[1].strip() for line in Path('/proc/cpuinfo').read_text().splitlines()
-                                if line.startswith('model name')), 'unknown'),
-                meminfo=Path('/proc/meminfo').read_text(), root_commit=git(ROOT,'rev-parse','HEAD'),
-                root_status=git(ROOT,'status','--short'), thread_environment=THREAD_ENV,
-                external_commit=git(ROOT/'external/Decision-Programming-new-formulation','rev-parse','HEAD'),
-                external_status=git(ROOT/'external/Decision-Programming-new-formulation','status','--porcelain'),
-                recorded_unix_time=time.time(), configured_hardware=c['hardware'])
 
 
 def terminal_path(output, job):
@@ -333,7 +190,7 @@ def job_states(jobs, output):
     return counts
 
 
-def execute_campaign(jobs, c, output, protocol, command_factory=None, memory_reader=available_memory,
+def execute_campaign(jobs, c, output, protocol, command_factory, memory_reader=available_memory,
                      retry_failed=False, event_callback=None, resource_probe=None, memory_fence=None):
     """command_factory injection is solely for isolated infrastructure tests."""
     output.mkdir(parents=True, exist_ok=True)
@@ -343,8 +200,6 @@ def execute_campaign(jobs, c, output, protocol, command_factory=None, memory_rea
         except BlockingIOError:
             raise RuntimeError('Another scheduler holds this campaign lock')
         provenance=campaign_protocol.authorize_execution(output,protocol,atomic_json)
-        if command_factory is None and not (output/'environment.json').exists():
-            atomic_json(output/'environment.json',environment_record(c))
         recover_completed(jobs,output,c)
         existing = read_results(output)
         queue = [j for j in jobs if j['job_id'] not in existing or
@@ -513,7 +368,7 @@ def execute_campaign(jobs, c, output, protocol, command_factory=None, memory_rea
                     folder.mkdir(parents=True)
                     atomic_json(folder / 'job.json', job)
                     # Worker needs only TOML and accepts instance/method via arguments.
-                    command = command_factory(job, folder) if command_factory else command_for_job(job,c,folder,ROOT)
+                    command = command_factory(job, folder)
                     worker_log = (folder / 'worker.log').open('wb')
                     fence = memory_fence.new_job(job, folder) if memory_fence is not None else None
                     def guarded_launch():
@@ -594,56 +449,3 @@ def execute_campaign(jobs, c, output, protocol, command_factory=None, memory_rea
             atomic_json(output/'scheduler_state.json',dict(state='INTERRUPTED' if cancelled else 'COMPLETE',
                 queued=len(queue),active=0,**provenance))
         return 130 if cancelled else 75 if resource_blocked else 0
-
-
-def main(argv=None):
-    parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument('command', choices=('prepare', 'plan', 'run', 'resume', 'status', 'summarize','migrate'))
-    parser.add_argument('--config', type=Path, default=CONFIG)
-    parser.add_argument('--tier', choices=('all', 'small', 'medium', 'large'), default='all')
-    parser.add_argument('--retry-failed', action='store_true')
-    parser.add_argument('--apply',action='store_true',help='Apply an audited metadata-only migration; default is read-only audit')
-    a = parser.parse_args(argv)
-    if a.apply and a.command!='migrate':
-        parser.error('--apply is only valid for migrate')
-    if a.command=='migrate' and a.tier!='all':
-        parser.error('Migration audits the complete campaign; omit --tier')
-    c = load_config(a.config)
-    if a.command == 'prepare':
-        payload = prepare(ROOT, c)
-        print(f"Selected and hash-verified {len(payload['instances'])} frozen inputs; no solves")
-        return 0
-    manifest = json.loads((ROOT / c['execution']['manifest']).read_text())
-    jobs = make_jobs(manifest, c)
-    if a.tier != 'all':
-        jobs = [j for j in jobs if j['tier'] == a.tier]
-    output = ROOT / c['execution']['output_directory']
-    if a.command == 'plan':
-        print(f'{len(jobs)} jobs; N=5 per dataset and M; IRBB scheduled once per instance')
-        print('instance / method / configuration / reserved GiB / admission estimate')
-        for j in jobs:
-            state = 'SKIPPED_RESOURCE (estimate)' if permanent_exclusion(j, c) else 'eligible; requires live admission'
-            print(f"{j['job_id']} {j['reservation_bytes']/GIB:.3f} GiB {state}")
-    elif a.command == 'status':
-        print(json.dumps(job_states(jobs, output), indent=2))
-    elif a.command == 'summarize':
-        from report import summarize
-        summarize(jobs, c, output)
-    elif a.command=='migrate':
-        result=campaign_protocol.migrate(output,fingerprint(c,manifest),jobs,c,ROOT,atomic_json,read_toml,live_marker,apply=a.apply)
-        print(json.dumps(result,indent=2,sort_keys=True))
-    else:
-        # Fail before any worker starts if inputs or solver controls were changed.
-        for j in jobs:
-            if digest(ROOT / j['instance']) != j['file_sha256']:
-                raise ValueError('Frozen snapshot checksum differs: ' + j['instance'])
-        return execute_campaign(jobs, c, output, fingerprint(c, manifest), retry_failed=a.retry_failed)
-    return 0
-
-
-if __name__ == '__main__':
-    try:
-        sys.exit(main())
-    except (RuntimeError, ValueError, FileNotFoundError) as exc:
-        print(f'Error: {exc}', file=sys.stderr)
-        sys.exit(2)

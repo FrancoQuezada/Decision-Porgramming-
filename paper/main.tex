@@ -36,7 +36,7 @@
 \maketitle
 \vspace{-1em}
 \begin{abstract}
-We study the extended oil wildcatter problem, in which a decision maker selects a subset of costly geological tests and subsequently decides whether to drill based on the resulting reports. We formalize the problem as a finite-support, decision-dependent information-acquisition problem and specialize an exact information-relaxation branch-and-bound (IR-B\&B) framework to its binary terminal drilling decision. Conditional expected drilling profit admits an analytical maximization rule, yielding a compact evaluation oracle for each subset of tests. We provide valid node bounds, explain information reuse across branches, and report preliminary experiments on two families of instances, \emph{original} and \emph{informative}. On a core set of 80 instances, IR-B\&B certifies all 80 optima; the corrected CPLEX model certifies 108 solver runs over 65 distinct instances, with matching certified objective values. Ten additional informative instances at $M=10$ and $12$ are reported as optimal by IR-B\&B, without CPLEX observations at those sizes. The exact oil-specific implementation of branching and oracle caching remains to be cross-checked against the source code.
+We study the extended oil wildcatter problem, in which a decision maker selects a subset of costly geological tests and subsequently decides whether to drill based on the resulting reports. We formalize the problem as a finite-support, decision-dependent information-acquisition problem and specialize an exact information-relaxation branch-and-bound (IR-B\&B) framework to its binary terminal drilling decision. Conditional expected drilling profit admits an analytical maximization rule, yielding a compact evaluation oracle for each subset of tests. We provide valid node bounds, explain information reuse across branches, and report preliminary experiments on two families of instances, \emph{original} and \emph{informative}. On a core set of 80 instances, IR-B\&B certifies all 80 optima; RDP with CPLEX-Default certifies 65 of the 80 instances, with matching certified objective values. IR-B\&B certifies ten additional informative instances at $M=10$ and $12$. The exact oil-specific implementation of branching and oracle caching remains to be cross-checked against the source code.
 \end{abstract}
 
 \section{Decision Programming framework}\label{sec:dp}
@@ -659,125 +659,26 @@ Algorithm~\ref{alg:irbb} summarizes the specialized implementation. The \textsc{
 The specialized implementation has been checked against an independent exhaustive portfolio enumerator, and small instances additionally enumerate terminal drilling rules. Its bound validator compares the computed node bounds against exact subtree optima over all $3^M$ required/forbidden/free configurations, including cases with redundant or uninformative tests, deterministic or zero-probability signals, and heterogeneous acquisition costs. These are implementation-level correctness checks, not additional instances in the computational comparison of Section~\ref{sec:results}. The documented solver normally returns the status \texttt{optimal\_exact}, with equal rational lower and upper bounds; size-guard exceptions are not reported as optimality certificates.
 
 \section{Preliminary computational results}\label{sec:results}
-\subsection{Experimental design and validation protocol}
-The core comparison contains $80$ distinct instances, formed by two data sets (\emph{original} and \emph{informative}), $M\in\{1,\dots,8\}$ and five instances per size. An additional summary reports five informative instances at each of $M=10$ and $M=12$, evaluated with IR-B\&B only; it does not include completed observations for $M\in\{14,16,18,20\}$. Each instance is evaluated by IR-B\&B once and by a \emph{Corrected} RDP-type MILP under two configurations: CPLEX-Default (D) and CPLEX-PaperStyle (P). We exclude the uncorrected MILP implementation from the comparison. The available logs identify Julia 1.11.7 and CPLEX 22.1.1, one optimization thread per process, and a 3600-second per-job limit. The recorded campaign resource protocol used up to four concurrent jobs for $M\le3$, two for $M=4$, and one for $M\ge5$, on a 32-GB system with a shared 24-GiB memory budget. A subsequent rerun of the five informative $M=7$ Corrected / CPLEX-Default instances used two concurrent processes at most, a 10-GiB memory limit per process, one CPLEX thread per process, and the same 3600-second per-instance time limit. Four of those five reruns were certified optimal; the remaining run reached the time limit. {\color{BrickRed}\emph{[TODO: record the exact CPU identifier and source-code commit for the oil runs.]}}
 
-The \emph{original} data set uses the first five seeds published for each $M$ in the associated benchmark repository, but matching seeds alone does not establish numerical identity of all conditional probability tables and utilities. A source-level inspection of the published generator identifies repeated initialization of random streams with the same seed inside loops over conditioning states; this can render geological reports uninformative about oil content. The \emph{informative} data set was introduced to test cases where observations can matter. Without the generating TOML files and decoded policies, the fraction of truly positive-value-of-information instances is not yet independently verified. The source code describing the published test-generation mechanism is given in \cite{Terho2026} and its public companion repository.
+The four tables report the arithmetic mean of elapsed seconds for physically
+certified optima with an observed duration, followed by the number certified
+over the number of planned instances. Two means in a cell identify different
+operational epochs. The RDP and RJT runs use CPLEX-Default. Each cohort follows
+its recorded resource and timing protocol. Independent policy validation and
+process startup are outside the measured algorithm duration.
 
-For the core campaign, an instance is counted as solved only when the field \texttt{certified\_optimal} is true; a nominal CPLEX status \texttt{OPTIMAL} alone is insufficient. For every reported time, we use the per-run \texttt{elapsed} field, which measures recorded algorithm execution and excludes process startup and the independent validation stage. In the core campaign and the informative $M=7$ rerun, times are arithmetic means over \emph{certified} runs of each method; the two added IR-B\&B rows use the optimal-completed-run means supplied in an aggregate summary, without run-level revalidation. ``Nodes'' denotes the average \texttt{milp\_nodes} for CPLEX and \texttt{irbb\_nodes} for IR-B\&B, again restricted to certified runs; these count \emph{different kinds of search trees} and are not directly comparable as measures of equivalent work. For each configuration $c\in\{\mathrm D,\mathrm P\}$, the speedup is the median \emph{per-instance} ratio over jointly certified instances,
-\begin{equation}\label{eq:speedup}
- \operatorname{Speedup}_c(M)
- =\operatorname{median}_{i\in\mathcal J_c(M)}
- \frac{t^{\rm Corrected}_{i,c}}{t^{\rm IR\text{-}B\&B}_{i}},
-\end{equation}
-where $\mathcal J_c(M)$ denotes the matched set. A missing value (--) means that no certified timing pair is available; it is not assigned an arbitrary timeout.
+The ex-ante core has five instances per size and family for $M=1,\ldots,8$.
+The informative $M=7$ RDP supplement replaced the five earlier observations
+and includes one time limit. The additional informative IR-B\&B runs extend
+through $M=20$. The sequential tables use dense RDP, the validated RJT and
+the consolidated CIR implementation. The original sequential RDP and RJT
+cohorts above $M=5$ contain size exclusions, interrupted runs, and unobserved
+positions. The CIR observations are on the informative instances only.
+A dash by itself marks unavailable results. A dash with a denominator marks
+a planned cohort without a physically certified optimum. The accompanying
+CSV files retain the full termination status and provenance.
 
-\subsection{Original instances}\label{sec:orig}
-\begin{table}[H]
-\centering
-\begin{threeparttable}
-\caption{Computational results for the original oil wildcatter instances (five per $M$).}\label{tab:orig}
-\setlength{\tabcolsep}{2.5pt}
-{\scriptsize
-\begin{tabular}{r rrrr rrrr rrrr}
-\toprule
- & \multicolumn{4}{c}{Corrected / CPLEX-Default} & \multicolumn{4}{c}{Corrected / CPLEX-PaperStyle} & \multicolumn{4}{c}{IR-B\&B} \\
-\cmidrule(lr){2-5}\cmidrule(lr){6-9}\cmidrule(l){10-13}
-$M$ & $N_{\rm opt}/5$ & $\bar t$ (s) & $\overline{\#N}$ & $S_\mathrm{D}$
-& $N_{\rm opt}/5$ & $\bar t$ (s) & $\overline{\#N}$ & $S_\mathrm{P}$
-& $N_{\rm opt}/5$ & $\bar t$ (s) & $\overline{\#N}$ & $\overline{\#E}$ \\
-\midrule
-1 & 5/5 & 0.005 & 0 & 0.26 & 5/5 & 0.005 & 2.6 & 0.28 & 5/5 & 0.019 & 1 & 2 \\
-2 & 5/5 & 0.014 & 5.8 & 0.76 & 5/5 & 0.017 & 3.6 & 0.83 & 5/5 & 0.016 & 1 & 2 \\
-3 & 5/5 & 0.056 & 7 & 1.35 & 5/5 & 0.206 & 19.4 & 4.46 & 5/5 & 0.040 & 1 & 2 \\
-4 & 5/5 & 0.282 & 9 & 10.84 & 5/5 & 0.881 & 14.6 & 29.51 & 5/5 & 0.027 & 1 & 2 \\
-5 & 5/5 & 7.466 & 34 & 80.45 & 2/5 & 40.438 & 135.5 & 626.51 & 5/5 & 0.063 & 1 & 2 \\
-6 & 5/5 & 81.631 & 637.4 & 943.90 & 0/5 & -- & -- & -- & 5/5 & 0.091 & 1 & 2 \\
-7 & 1/5 & 1,811.5 & 55 & 13,764.75 & 0/5 & -- & -- & -- & 5/5 & 0.268 & 1 & 2 \\
-8 & 0/5 & -- & -- & -- & 0/5 & -- & -- & -- & 5/5 & 0.400 & 1 & 2 \\
-\bottomrule
-\end{tabular}}
-\begin{tablenotes}[flushleft]\footnotesize
-\item $N_{\rm opt}$ counts only certified optimal solutions. $\bar t$ and $\overline{\#N}$ are arithmetic means over certified runs. CPLEX nodes count internal MILP branch-and-bound nodes; IR-B\&B nodes count test-selection search nodes, while $\overline{\#E}$ counts mean portfolio-oracle evaluations. Speedups $S_{\rm D}$ and $S_{\rm P}$ are medians of instance-matched time ratios, not ratios of table means. ``--'' means no certified run/pair. At $M=5$ only two PaperStyle pairs exist; at $M=7$ only one Default pair exists.
-\end{tablenotes}
-\end{threeparttable}
-\end{table}
-
-\subsection{Informative instances}\label{sec:info}
-\begin{table}[H]
-\centering
-\begin{threeparttable}
-\caption{Computational results for the informative oil wildcatter instances (five per $M$).}\label{tab:info}
-\setlength{\tabcolsep}{2.5pt}
-{\scriptsize
-\begin{tabular}{r rrrr rrrr rrrr}
-\toprule
- & \multicolumn{4}{c}{Corrected / CPLEX-Default} & \multicolumn{4}{c}{Corrected / CPLEX-PaperStyle} & \multicolumn{4}{c}{IR-B\&B} \\
-\cmidrule(lr){2-5}\cmidrule(lr){6-9}\cmidrule(l){10-13}
-$M$ & $N_{\rm opt}/5$ & $\bar t$ (s) & $\overline{\#N}$ & $S_\mathrm{D}$
-& $N_{\rm opt}/5$ & $\bar t$ (s) & $\overline{\#N}$ & $S_\mathrm{P}$
-& $N_{\rm opt}/5$ & $\bar t$ (s) & $\overline{\#N}$ & $\overline{\#E}$ \\
-\midrule
-1 & 5/5 & 0.100 & 0 & 0.82 & 5/5 & 0.098 & 2 & 0.78 & 5/5 & 0.115 & 3 & 2 \\
-2 & 5/5 & 0.094 & 7 & 0.82 & 5/5 & 0.123 & 6 & 0.90 & 5/5 & 0.128 & 7 & 4 \\
-3 & 5/5 & 0.331 & 24.4 & 1.95 & 5/5 & 0.271 & 37.6 & 1.77 & 5/5 & 0.162 & 12.6 & 8 \\
-4 & 5/5 & 0.599 & 103.6 & 5.16 & 5/5 & 1.026 & 31.2 & 8.56 & 5/5 & 0.113 & 23.4 & 16 \\
-5 & 5/5 & 9.946 & 424.6 & 20.75 & 1/5 & 38.073 & 82 & 101.03 & 5/5 & 0.420 & 39 & 31.4 \\
-6 & 5/5 & 166.426 & 1,811 & 461.46 & 0/5 & -- & -- & -- & 5/5 & 0.633 & 45.4 & 50.4 \\
-7 & 4/5 & 2,089.900 & 5,887.75 & 1,692.71 & 0/5 & -- & -- & -- & 5/5 & 1.159 & 81.8 & 96.8 \\
-8 & 0/5 & -- & -- & -- & 0/5 & -- & -- & -- & 5/5 & 3.670 & 99 & 139.8 \\
-\addlinespace[2pt]
-10 & -- & -- & -- & -- & -- & -- & -- & -- & 5/5 & 55.227 & 182.6 & 294.6 \\
-12 & -- & -- & -- & -- & -- & -- & -- & -- & 5/5 & 891.655 & 239.4 & 489 \\
-\bottomrule
-\end{tabular}}
-\begin{tablenotes}[flushleft]\footnotesize
-\item Definitions match Table~\ref{tab:orig}. Rows $M=1,\ldots,8$ are drawn from the run-level validation campaign; rows $M=10,12$ are additional aggregate IR-B\&B results from the supplied Table~7B summary. At $M=7$, four Corrected / CPLEX-Default instances were certified in a later rerun with a 10-GiB per-process memory limit and at most two concurrent processes; the fifth reached the 3600-s time limit. The reported $S_\mathrm{D}$ is the median over the four instance-matched optimal pairs. For the additional sizes $M=10,12$, \emph{Corrected} timings and paired speedups are unavailable (``--''); the uploaded summary reports $5/5$ optimal IR-B\&B runs at each size, but does not provide individual certificates for independent revalidation. Mean oracle evaluations $\overline{\#E}$ are calculated over the five reported completed optimal runs. For $M\in\{14,16,18,20\}$, the summary contains only $0/0$ (no completed results provided), not $0/5$ failures. Missing CPLEX results need not represent timeouts.
-\end{tablenotes}
-\end{threeparttable}
-\end{table}
-
-\begin{table}[H]
-\centering
-\begin{threeparttable}
-\caption{Computational comparison of reformulated Decision Programming (RDP) and IR-B\&B (five instances per problem size).}\label{tab:rdp-irbb}
-\setlength{\tabcolsep}{4pt}
-{\scriptsize
-\begin{tabular}{r rrr rrrr r}
-\toprule
-& \multicolumn{3}{c}{RDP} & \multicolumn{4}{c}{IR-B\&B} & \\
-\cmidrule(lr){2-4}\cmidrule(lr){5-8}
-$M$ & $N_{\rm opt}/5$ & $\bar t$ (s) & $\overline{\#N}$
-& $N_{\rm opt}/5$ & $\bar t$ (s) & $\overline{\#N}$ & $\overline{\#E}$ & $S$ \\
-\midrule
-1 & 5/5 & 0.100 & 0 & 5/5 & 0.115 & 3 & 2 & 0.82 \\
-2 & 5/5 & 0.094 & 7 & 5/5 & 0.128 & 7 & 4 & 0.82 \\
-3 & 5/5 & 0.331 & 24.4 & 5/5 & 0.162 & 12.6 & 8 & 1.95 \\
-4 & 5/5 & 0.599 & 103.6 & 5/5 & 0.113 & 23.4 & 16 & 5.16 \\
-5 & 5/5 & 9.946 & 424.6 & 5/5 & 0.420 & 39 & 31.4 & 20.75 \\
-6 & 5/5 & 166.426 & 1,811 & 5/5 & 0.633 & 45.4 & 50.4 & 461.46 \\
-7 & 4/5 & 2,089.900 & 5,887.75 & 5/5 & 1.159 & 81.8 & 96.8 & 1,692.71 \\
-8 & 0/5 & -- & -- & 5/5 & 3.670 & 99 & 139.8 & -- \\
-10 & -- & -- & -- & 5/5 & 55.227 & 182.6 & 294.6 & -- \\
-12 & -- & -- & -- & 5/5 & 891.655 & 239.4 & 489 & -- \\
-\bottomrule
-\end{tabular}}
-\begin{tablenotes}[flushleft]\footnotesize
-\item RDP is solved using CPLEX. $N_{\rm opt}$ denotes the number of instances solved to certified optimality. $\bar t$ and $\overline{\#N}$ represent the mean solution time and number of explored nodes, respectively, computed over optimally solved instances. For IR-B\&B, $\overline{\#E}$ denotes the mean number of portfolio-oracle evaluations. $S$ represents the median speedup $t_{\rm RDP}/t_{\rm IR\text{-}B\&B}$, computed over instances solved optimally by both methods. A dash indicates unavailable results.
-\end{tablenotes}
-\end{threeparttable}
-\end{table}
-
-\subsection{Discussion}\label{sec:discussion}
-On the core $M=1,\ldots,8$ comparison, IR-B\&B certified all $40$ original and all $40$ informative instances. Corrected under CPLEX-Default certified $31/40$ original and $34/40$ informative instances (including four completions in the informative $M=7$ rerun); CPLEX-PaperStyle certified $22/40$ and $21/40$, respectively. All $108$ certified Corrected runs, representing $65$ distinct instances across the two sets, agree with IR-B\&B in the exact reported policy value. Seven additional nominal CPLEX optima were rejected by the policy-validation procedure and are excluded from Tables~\ref{tab:orig}--\ref{tab:info}.
-
-The original set is strikingly easy for IR-B\&B: every instance is certified at the root ($\overline{\#N}=1$ for all $M$), with two recorded oracle evaluations per instance. This is consistent with a no-testing optimum when the test reports carry no information about $O$. It does not, however, by itself prove which policy was selected; recovering test choices and comparing $F(\varnothing)$ with the returned objective would provide a direct check. In the informative core set, mean IR-B\&B search nodes rise from $3$ at $M=1$ to $99$ at $M=8$, indicating a qualitatively different search regime. This supports, but does not replace, direct checks of positive value of information.
-
-Across both sets, Corrected tends to be competitive at very small $M$, but the relative running time rises sharply with size. In the original set at $M=6$, the median matched speedup over CPLEX-Default is about $944\times$; it is about $461\times$ in the informative set. In the original set at $M=7$, the approximately $13{,}765\times$ factor is based on just one jointly certified pair and should not be generalized to all five instances. In the informative set at $M=7$, the supplementary CPLEX-Default runs yield four certified optima with mean elapsed time of $2{,}089.900$ seconds and a median instance-matched speedup of approximately $1{,}693\times$; the fifth instance reached the time limit. These four completions used a different memory/concurrency protocol from the original campaign. IR-B\&B remains below $0.4$ seconds on average for original $M=8$ and below $3.7$ seconds for informative $M=8$, whereas no Corrected configuration supplies a certified solution at that size under the campaign resource protocol.
-
-In the supplementary informative runs, IR-B\&B reports $5/5$ optimal completions at both $M=10$ and $M=12$, with mean times of $55.227$ and $891.655$ seconds, mean explored nodes of $182.6$ and $239.4$, and mean oracle evaluations of $294.6$ and $489.0$, respectively. No corrected-MILP run data were supplied for these sizes; hence neither a paired speedup nor objective agreement against CPLEX can be established. These aggregate results extend the reported informative IR-B\&B optimum count to $50/50$, but the ten added runs have not been independently revalidated from run-level logs. The unobserved $M=14,16,18,20$ sizes are not treated as failures.
-
-The relative ease of the original instances means that their extreme IR-B\&B speedups should not be interpreted as a general scaling result for informative decision problems. The informative benchmark is a more discriminating complement, but additional replications and a careful verification of the published generator, conditional distributions, objective normalization, and implementation details are required before claims of reproducibility against the 50-instance-per-size Gurobi study of \cite{Terho2026} can be made. The campaign does provide strong within-instance numerical agreement between the corrected MILP and exact IR-B\&B whenever both yield certified optimal policies.
+\IfFileExists{oil_results.tex}{\input{oil_results.tex}}{\input{paper/oil_results.tex}}
 
 \begin{thebibliography}{9}
 \bibitem{Salo2022} Salo, A., Andelmin, J., and Oliveira, F. (2022). Decision programming for mixed-integer multi-stage optimization under uncertainty. \emph{European Journal of Operational Research}, 299(2), 550--565. \href{https://doi.org/10.1016/j.ejor.2021.12.013}{doi:10.1016/j.ejor.2021.12.013}.

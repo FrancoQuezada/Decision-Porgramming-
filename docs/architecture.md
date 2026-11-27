@@ -2,32 +2,26 @@
 
 ```text
 DecisionProgramming/
-  AGENTS.md  RESEARCH_BACKGROUND.md  README.md  Project.toml  Manifest.toml  external.lock.toml
   src/
     DecisionProgrammingAlgorithms.jl
-    core/  algorithms/  relaxations/  evaluation/  caching/  shared/
+    core/ algorithms/ evaluation/ relaxations/ caching/ shared/
   problems/
     oil_wildcatter/
-      code/{instances,evaluation,formulations,algorithms}/  scripts/  docs/  test/
-      instances/{original,informative}/  results/{original,informative}/
+      code/{algorithms,evaluation,formulations,instances}/
+      instances/{original,informative}/ results/{original,informative}/ scripts/ docs/ test/
     sequential_oil_wildcatter/
-      code/{instances,evaluation,formulations,algorithms}/  scripts/  docs/  test/
-      instances/{original,informative}/  results/{original,informative}/
+      code/{algorithms,evaluation,formulations,instances}/
+      instances/{original,informative}/ results/{original,informative}/ scripts/ docs/ test/
     maintenance/
-      code/  scripts/  docs/  test/  instances/phase3/  results/
-  environments/cplex/  scripts/  docs/  test/  paper/
-  external/                    separately checked out pinned references, local
-  experiments/                 disposable working inputs and outputs, local
-  local_archive/
-    experiments/               original campaigns, raw inputs, results and logs
-    references/  documentation/  legacy_code/  diagnostics/  cache/  logs/
-    path-map.csv               original name, current location and original SHA-256
+      code/ instances/ results/ scripts/ docs/ test/
+  environments/cplex/
+  scripts/campaign/
+  docs/ test/ paper/
+  external/ experiments/ local_archive/
 ```
 
-The Julia entry point includes the shared components and the problem files inside one module. The core defines exact probabilities, diagrams, policy fixings, evaluation and persistence. The generic IR-B&B implementations, structured oracle, context keys, cache and incremental snapshots live in `src/`. The maintenance constructors use these interfaces.
+The shared package loader keeps one exact finite-diagram core and three problem modules organized by file. Both Oil problems share their physical instance, the same RJT implementation and exact utilities. The ex-ante portfolio algorithm and the sequential U/L algorithm each use their own testing information structure. Maintenance retains its separate partial-policy and structured-bound tests.
 
-Both Oil problems share the ex-ante directory's physical Oil representation, serialization, passive report model, operating-value oracle, MILP diagnostics and parameterized RJT builder. Sequential Oil adds adaptive policies, evaluation, RDP and search. Ex-ante source adapters load the pinned local scripts at runtime. The sequential schedulers reuse the Phase 4 scheduler under the ex-ante problem. Original protocol hashes remain evidence for their historical source trees. Running the relocated code creates a new scientific fingerprint.
+`scripts/campaign/` holds the active planner, Linux scheduler, RSS monitoring, source fingerprint and Julia worker. It obtains its inputs from the chosen catalog. CIR needs the root Julia environment and the instance files. MILP workers use the optional CPLEX environment. Corrected ex-ante RDP additionally reads the pinned external source. Plan and resume use the same fingerprint for inputs, package files, solver settings and worker sources. Runtime records go to `experiments/`.
 
-`scripts/` contains cross-problem setup and Oil result consolidation. The local campaign workspace uses the historical relative input names recorded in manifests. Preparation checks existing files before installing inputs. Raw archives and working files have separate paths. Public manifests, solver settings, exact file digests and per-job protocol references identify the inputs and execution context.
-
-The private path map also covers ignored research files. Git objects, the index, nested repositories and original file permissions are preserved in the external full backup. The previous research branch remains local. The handwritten manuscript retains its historical figures and claims as supplied.
+`local_archive/algorithm_versions/` contains the pre-cleanup source, tests, manuscript and detailed CSVs. The existing raw campaign evidence stays under `local_archive/experiments/`. The active exports use provenance paths and digests for audit. `python3 scripts/consolidate_results.py` needs only the distributed CSVs. The `--from-archive` option rebuilds active detail from private evidence. The earlier full selection is reproducible in an extracted copy of the verified backup.

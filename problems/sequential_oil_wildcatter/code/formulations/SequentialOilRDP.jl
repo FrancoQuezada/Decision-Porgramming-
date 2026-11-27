@@ -10,26 +10,17 @@ function configure_oil_optimizer!(model,optimizer,time_limit,silent)
     end
 end
 
-"""Build (8a)-(8f) with adaptive testing rows and the original causal kernels.
-
-Default: availability-inconsistent segments are removed, as in solve_rdp.
-dense=true retains all test-action/report combinations, including structural
-zeros, for direct checks of the published dense model dimensions.
-"""
-function build_sequential_rdp(x::OilInstance; dense=false, optimizer=HiGHS.Optimizer,
+"""Build dense (8a)-(8f), retaining structural-zero segments."""
+function build_sequential_rdp(x::OilInstance; optimizer=HiGHS.Optimizer,
         time_limit=60., max_segments=200_000, silent=true)
     start=time_ns(); m=ntests(x); nr=size(x.reports,3)
-    2*big(nr+1)^m*(dense ? big(2)^m : 1)<=max_segments ||
+    2*big(nr+1)^m*big(2)^m<=max_segments ||
         throw(ArgumentError("sequential RDP segment size guard"))
     histories=collect(Iterators.product(ntuple(_ -> 0:nr,m)...))[:]
     rows=sequential_policy_rows(x;max_rows=max_segments)
     segments=Tuple{Int,UInt64}[] # (full history index, test portfolio on that segment)
-    for (k,h) in enumerate(histories)
-        available=UInt64(0)
-        for i in 1:m; h[i]>0 && (available |= UInt64(1)<<(i-1)); end
-        for mask in (dense ? (UInt64(0):full_mask(x)) : (available,))
-            push!(segments,(k,mask))
-        end
+    for k in eachindex(histories), mask in UInt64(0):full_mask(x)
+        push!(segments,(k,mask))
     end
     shift=one(Exact)-min(zero(Exact),minimum(x.payoff))+sum(x.costs;init=zero(Exact))
     coeff=zeros(length(segments),2)
@@ -71,7 +62,7 @@ function build_sequential_rdp(x::OilInstance; dense=false, optimizer=HiGHS.Optim
     (model=model,ztest=ztest,zdrill=zdrill,rows=rows,histories=histories,
         shift=shift,preprocessing_time=prep,build_time=(time_ns()-buildstart)/1e9,
         observable_segments=2*l,policy_variables=2*length(rows)+2*n,
-        coefficient_joint_terms=2*l*length(x.prior)*size(x.geology,2),dense=dense)
+        coefficient_joint_terms=2*l*length(x.prior)*size(x.geology,2),dense=true)
 end
 
 function oil_binary_action(row)

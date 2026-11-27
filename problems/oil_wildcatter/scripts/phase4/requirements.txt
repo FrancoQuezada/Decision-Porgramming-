@@ -1,2 +1,0 @@
-toml==0.10.2
-matplotlib==3.10.8

@@ -1,7 +1,7 @@
-# Source-derived Oil RDP adapters. External code is read at runtime, never edited.
+# Source-derived Corrected Oil RDP. External code is read at runtime, never edited.
 using Base.Iterators: product
 const PAPER_OIL_COMMIT="47d4a32716e9642fb1a04d67cce48204446d597b"
-const PAPER_FUNCTIONS=Dict{Symbol,Function}()
+const PAPER_CORRECTED=Ref{Function}()
 
 paper_oil_path()=normpath(joinpath(@__DIR__,"..","..","..","..","external","Decision-Programming-new-formulation","oil","test_oil_DP.jl"))
 function paper_oil_source()
@@ -17,23 +17,23 @@ end
 """Keep singleton coordinates, rather than replacing them by dimension 1."""
 paper_actual_indices(c)=CartesianIndices(Tuple(x isa Integer ? (x:x) : x for x in c))
 
-function correct_paper_expression(e,counts;omit=nothing)
+function correct_paper_expression(e,counts)
     e isa Expr || return e
-    if e.head==:(=) && e.args[1]==:ST && omit!=:report_axis
+    if e.head==:(=) && e.args[1]==:ST
         counts[:report_axis]+=1
         return :(ST=axes(T,4))
-    elseif e.head==:(=) && e.args[1]==:PU && omit!=:coefficient_shape
+    elseif e.head==:(=) && e.args[1]==:PU
         counts[:coefficient_shape]+=1
         # This is the original allocation with only its report dimensions fixed.
         return :(PU=zeros([2 for i in 1:No_tests]...,[length(ST) for i in 1:No_tests]...,2))
-    elseif omit!=:drilling_axes && e.head==:(=) && e.args[1]==:c && e.args[2]==:( [Tuple(index)[1:end-1]...,[ST for i in 1:No_tests]...,Tuple(index)[end]] )
+    elseif e.head==:(=) && e.args[1]==:c && e.args[2]==:( [Tuple(index)[1:end-1]...,[ST for i in 1:No_tests]...,Tuple(index)[end]] )
         counts[:drilling_axes]+=1
         return :(c=[[STI for i in 1:No_tests]...,Tuple(index)[1:end-1]...,Tuple(index)[end]])
-    elseif omit!=:fixed_coordinates && e==:(CartesianIndices(Tuple(length.(c))))
+    elseif e==:(CartesianIndices(Tuple(length.(c))))
         counts[:fixed_coordinates]+=1
         return :(paper_actual_indices(c))
     end
-    Expr(e.head,(correct_paper_expression(x,counts;omit) for x in e.args)...)
+    Expr(e.head,(correct_paper_expression(x,counts) for x in e.args)...)
 end
 
 function adapt_paper_solver(e)
@@ -70,18 +70,15 @@ function expression_fingerprint(e)
     bytes2hex(sha256(string(Base.remove_linenums!(deepcopy(e)))))
 end
 
-function derive_paper_model(version::Symbol)
-    version in (:original,:corrected) || throw(ArgumentError("source version"))
+function derive_paper_model()
     source,raw=paper_oil_source()
     raw=Base.remove_linenums!(deepcopy(raw))
     counts=Dict(k=>0 for k in (:report_axis,:coefficient_shape,:drilling_axes,:fixed_coordinates))
-    math=version==:original ? deepcopy(raw) : correct_paper_expression(raw,counts)
-    if version==:corrected
-        counts[:report_axis]==counts[:coefficient_shape]==counts[:drilling_axes]==1 || error("source correction pattern changed: $counts")
-        counts[:fixed_coordinates]==6 || error("source singleton-index patterns changed: $counts")
-    end
+    math=correct_paper_expression(raw,counts)
+    counts[:report_axis]==counts[:coefficient_shape]==counts[:drilling_axes]==1 || error("source correction pattern changed: $counts")
+    counts[:fixed_coordinates]==6 || error("source singleton-index patterns changed: $counts")
     adapted=adapt_paper_solver(math)
-    adapted.args[1].args[1]=Symbol("paper_oil_",version)
+    adapted.args[1].args[1]=:paper_oil_corrected
     push!(adapted.args[1].args,:runtime)
     @assert strip_paper_plumbing(math)==strip_paper_plumbing(adapted)
     (definition=adapted,raw_definition=raw,corrected_definition=math,counts=counts,
@@ -89,12 +86,10 @@ function derive_paper_model(version::Symbol)
         mathematical_fingerprint=expression_fingerprint(strip_paper_plumbing(math)),
         source_mathematical_fingerprint=expression_fingerprint(strip_paper_plumbing(raw)))
 end
-function prepare_paper_models!()
-    for version in (:original,:corrected)
-        haskey(PAPER_FUNCTIONS,version) && continue
-        derived=derive_paper_model(version)
-        Core.eval(@__MODULE__,derived.definition)
-        PAPER_FUNCTIONS[version]=getfield(@__MODULE__,Symbol("paper_oil_",version))
+function prepare_paper_model!()
+    if !isassigned(PAPER_CORRECTED)
+        Core.eval(@__MODULE__,derive_paper_model().definition)
+        PAPER_CORRECTED[]=getfield(@__MODULE__,:paper_oil_corrected)
     end
     nothing
 end
@@ -108,12 +103,10 @@ function paper_layout(x::OilInstance)
     (O=Float64.(x.prior),S=Float64.(x.geology),T=t,V=v,U=u,scaler=Float64(shift))
 end
 
-function paper_model_size(x::OilInstance,version::Symbol)
-    m=ntests(x);nr=version==:original ? size(x.geology,2) : size(x.reports,3)+1
-    y=2*big(2*nr)^m;z=2*big(nr)^m+2*m
-    # Original drilling groups repeat a report-sized block in the wrong axes.
-    terms=version==:original ? 2*big(nr)^(2*m)+(m+1)*y : (m+2)*y
-    (y=y,variables=y+z,estimated_matrix_terms=terms)
+function paper_model_size(x::OilInstance)
+    m=ntests(x); nr=size(x.reports,3)+1
+    y=2*big(2*nr)^m; z=2*big(nr)^m+2*m
+    (y=y,variables=y+z,estimated_matrix_terms=(m+2)*y)
 end
 
 function paper_optimize!(runtime,model)
@@ -174,16 +167,16 @@ function paper_extract(runtime,model,y,z,ztest,times)
         solver=solver_name(model),solver_version=MOI.get(backend(model),MOI.SolverVersion()))
 end
 
-function solve_paper_rdp(x::OilInstance;version=:corrected,optimizer,
+function solve_paper_rdp(x::OilInstance;optimizer=HiGHS.Optimizer,
         time_limit=60.0,input=nothing)
     ntests(x)>0 || throw(ArgumentError("the paper adapter requires at least one test"))
-    prepare_paper_models!()
+    prepare_paper_model!()
     data=isnothing(input) ? paper_layout(x) : input
-    if version==:original && size(data.T,4)<size(x.geology,2)
-        throw(ArgumentError("original source indexes report states beyond the supplied axis"))
-    end
     runtime=(optimizer=optimizer,instance=x,input=data,time_limit=Float64(time_limit),start=time_ns())
-    Base.invokelatest(PAPER_FUNCTIONS[version],1:size(x.geology,2),1:length(x.prior),1:2,
+    Base.invokelatest(PAPER_CORRECTED[],1:size(x.geology,2),1:length(x.prior),1:2,
         size(x.geology,2),ntests(x),data.scaler,data.O,data.S,data.T,data.V,data.U,runtime)
 end
-export derive_paper_model, prepare_paper_models!, paper_layout, paper_model_size, solve_paper_rdp
+export derive_paper_model, prepare_paper_model!, paper_layout, paper_model_size, solve_paper_rdp
+
+const solve_rdp = solve_paper_rdp
+export solve_rdp

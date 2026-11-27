@@ -4,7 +4,7 @@ Reference: `external/Decision-Programming-new-formulation/oil/test_oil_DP.jl`,
 commit `47d4a32716e9642fb1a04d67cce48204446d597b`.
 The external tree remains clean. Its executable function is parsed at runtime;
 the top-level experimental loop is never executed. The source transformation is
-`problems/oil_wildcatter/code/formulations/PaperOilRDP.jl`, not the independent structural-zero RDP.
+`problems/oil_wildcatter/code/formulations/PaperOilRDP.jl`, the only active ex-ante RDP implementation.
 
 ## Separate layers
 
@@ -66,8 +66,8 @@ and expected utility. It is not a proof of a general DP algorithm.
 
 Automated tests compare repaired objectives and exact independent policy sums
 with portfolio enumeration, including non-square state/report dimensions,
-structural zeros, expensive tests and negative drilling utilities. Ablations
-omit each correction: the tensor/order omissions fail construction; the other
+structural zeros, expensive tests and negative drilling utilities. Archived ablations
+omitted each correction: the tensor/order omissions fail construction; the other
 two lose the physical optimum on an informative witness. The existing root
 suite uses HiGHS for portability; the separate primary campaign uses CPLEX.
 

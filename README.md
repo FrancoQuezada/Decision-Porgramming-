@@ -10,19 +10,29 @@ One Julia package for research on finite influence diagrams under expected utili
 
 ## Run from the repository root
 
-The root manifest uses Julia 1.11.7 and HiGHS. Package loading keeps the existing public functions and types.
+The root manifest uses Julia 1.11.7 and HiGHS. The active Oil methods are RDP, RJT and exact IR-B&B. Sequential Oil uses the consolidated U/L implementation through `solve_sequential_cir`. Ex-ante RDP is the source-derived Corrected formulation. Sequential RDP uses the dense formulation.
 
 ```bash
 julia --project=. -e 'using Pkg; Pkg.instantiate(); Pkg.test()'
 julia --project=. problems/oil_wildcatter/scripts/examples/probing.jl 4 26
 julia --project=. problems/maintenance/scripts/examples/nonprobing.jl C
 python3 scripts/consolidate_results.py
+python3 -m unittest discover -s scripts/campaign -p 'test_*.py'
 python3 problems/maintenance/scripts/consolidate.py
 ```
 
-The last two commands rebuild the summary tables from the distributed observations. To recover detail from the private archive, pass `--from-archive`. To stage campaign inputs in the ignored runtime directory, run `python3 scripts/prepare_workspace.py`. Published informative instances can also be passed directly to `load_oil`.
+The consolidation scripts rebuild the summary tables from the distributed observations. To recover detail from the private archive, pass `--from-archive`. To stage campaign inputs in the ignored runtime directory, run `python3 scripts/prepare_workspace.py`. Published informative instances can also be passed directly to `load_oil`.
 
-Original-source adapters need the exact commits in `external.lock.toml`. Run `julia --project=. scripts/setup_external.jl` to obtain them separately. The optional CPLEX environment requires a local IBM installation. [CPLEX setup](docs/cplex_environment.md)
+Ex-ante RDP and original input recovery need the exact commits in `external.lock.toml`. Run `julia --project=. scripts/setup_external.jl` to obtain them separately. The optional CPLEX environment requires a local IBM installation. [CPLEX setup](docs/cplex_environment.md)
+
+The shared planner can prepare a CIR-only campaign using the published inputs. It requires Python 3.11 or Python 3.10 with `toml`, and uses Linux RSS monitoring on execution.
+
+```bash
+python3 scripts/campaign/run.py prepare experiments/results/cir-new --methods cir
+python3 scripts/campaign/run.py status experiments/results/cir-new
+```
+
+The explicit `run` command starts solves. Each new campaign records the `oil-active-v1` protocol.
 
 ## Research record
 

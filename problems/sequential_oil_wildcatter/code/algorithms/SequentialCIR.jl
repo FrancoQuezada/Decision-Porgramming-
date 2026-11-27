@@ -5,27 +5,27 @@ FREE tests have zero cost, but retain both SKIP and TEST alternatives.
 """
 function sequential_cir_reference(x::OilInstance, p=PartialSequentialOilPolicy())
     validate_sequential_testing(x,p.actions)
-    messages=Dict{SequentialOilKey,NTuple{3,Exact}}()
+    messages=Dict{SequentialOilKey,NTuple{2,Exact}}()
     function visit(i,h,q)
         if i>ntests(x)
             v=max(zero(Exact),sum(q[o,s]*x.payoff[o]
                 for o in eachindex(x.prior),s in axes(x.geology,2)))
-            messages[(i,h)]=(v,v,zero(Exact))
+            messages[(i,h)]=(v,v)
         else
             skip=visit(i+1,(h...,0),q)
             tests=[visit(i+1,(h...,r),q .* permutedims(x.reports[i,:,r]))
                 for r in axes(x.reports,3)]
             u=sum(t[1] for t in tests); l=sum(t[2] for t in tests)
-            c=sum(t[3] for t in tests); fee=x.costs[i]*sum(q)
+            fee=x.costs[i]*sum(q)
             a=get(p.actions,(i,h),nothing)
-            messages[(i,h)]=a===false ? skip : a===true ? (u-fee,l-fee,c+fee) :
-                (max(skip[1],u),skip[2],min(skip[3],c+fee))
+            messages[(i,h)]=a===false ? skip : a===true ? (u-fee,l-fee) :
+                (max(skip[1],u),skip[2])
         end
         messages[(i,h)]
     end
     q=[x.prior[o]*x.geology[o,s] for o in eachindex(x.prior),s in axes(x.geology,2)]
     root=visit(1,(),q)
-    (upper=root[1],lower=root[2],cost=root[3],messages=messages)
+    (upper=root[1],lower=root[2],messages=messages)
 end
 
 Base.@kwdef mutable struct CIRStats
@@ -57,7 +57,7 @@ Base.:(==)(a::CIRMessageKey,b::CIRMessageKey)=isequal(a,b)
 """Solve-local exact continuation cache. Immutable integer signatures are interned
 by full tuple equality, never by hash alone. A state owns a private model copy.
 """
-mutable struct SequentialCIRState{N}
+mutable struct SequentialCIRState
     instance::OilInstance
     keys::Vector{SequentialOilKey}
     index::Dict{SequentialOilKey,Int}
@@ -66,7 +66,7 @@ mutable struct SequentialCIRState{N}
     fee::Vector{Exact}
     terminal::Vector{Exact}
     status::Vector{Int8}
-    messages::Vector{NTuple{N,Exact}}
+    messages::Vector{NTuple{2,Exact}}
     signature::Vector{Int}
     intern::Dict{Any,Int}
     cache::Dict{CIRMessageKey,Exact}
@@ -78,7 +78,7 @@ mutable struct SequentialCIRState{N}
     stats::CIRStats
 end
 
-function cir_recompute!(s::SequentialCIRState{N},j) where N
+function cir_recompute!(s::SequentialCIRState,j)
     ch=s.children[j]
     isempty(ch) && return
     t=time_ns(); a=s.status[j]
@@ -89,8 +89,8 @@ function cir_recompute!(s::SequentialCIRState{N},j) where N
     sig=get!(s.intern,description) do; length(s.intern)+1; end
     s.signature[j]=sig
     s.stats.key_time+=(time_ns()-t)/1e9
-    values=ntuple(Val(N)) do v
-        kind=(:U,:L,:C)[v]
+    values=ntuple(Val(2)) do v
+        kind=(:U,:L)[v]
         kt=time_ns(); content=(s.semantics,j,sig,kind)
         key=CIRMessageKey(content,s.force_cache_collisions ? UInt(0) : hash(content))
         s.stats.key_time+=(time_ns()-kt)/1e9
@@ -106,10 +106,8 @@ function cir_recompute!(s::SequentialCIRState{N},j) where N
             s.stats.arithmetic_operations+=length(ch)-2
             value=if v==1
                 a==0 ? skip : a==1 ? test-s.fee[j] : max(skip,test)
-            elseif v==2
-                a==1 ? test-s.fee[j] : skip
             else
-                a==0 ? skip : a==1 ? test+s.fee[j] : min(skip,test+s.fee[j])
+                a==1 ? test-s.fee[j] : skip
             end
             s.stats.arithmetic_operations+=2
             s.stats.messages_recomputed+=1
@@ -126,12 +124,9 @@ function cir_recompute!(s::SequentialCIRState{N},j) where N
     s.messages[j]=values
 end
 
-function SequentialCIRState(x::OilInstance;mode=:cached,message_count=3,
-        semantics=message_count==2 ? :cir_ul_v1 : :cir_v1,
+function SequentialCIRState(x::OilInstance;mode=:cached,
         max_cache_entries=100_000,force_cache_collisions=false)
     mode in (:reference,:incremental,:cached) || throw(ArgumentError("CIR mode"))
-    message_count in (2,3) || throw(ArgumentError("CIR requires two or three messages"))
-    semantics==(message_count==2 ? :cir_ul_v1 : :cir_v1) || throw(ArgumentError("unsupported CIR semantics"))
     max_cache_entries>=0 || throw(ArgumentError("negative cache capacity"))
     x=deepcopy(x) # No foreign model can read or mutate this solve's cache.
     keys=SequentialOilKey[]; parent=Int[]; children=Vector{Int}[]
@@ -154,10 +149,10 @@ function SequentialCIRState(x::OilInstance;mode=:cached,message_count=3,
     end
     build(1,(),ones(Exact,length(beta)),0)
     n=length(keys)
-    messages=message_count==2 ? [(v,v) for v in terminal] : [(v,v,zero(Exact)) for v in terminal]
+    messages=[(v,v) for v in terminal]
     s=SequentialCIRState(x,keys,Dict{SequentialOilKey,Int}(k=>j for (j,k) in enumerate(keys)),parent,children,
         fee,terminal,fill(Int8(-1),n),messages,zeros(Int,n),
-        Dict{Any,Int}(),Dict{CIRMessageKey,Exact}(),Any[],mode,semantics,
+        Dict{Any,Int}(),Dict{CIRMessageKey,Exact}(),Any[],mode,:cir_ul_v1,
         max_cache_entries,force_cache_collisions,CIRStats())
     for j in n:-1:1; cir_recompute!(s,j); end
     s
@@ -168,7 +163,7 @@ cir_checkpoint(s::SequentialCIRState)=length(s.undo)
 """Apply simultaneous row additions/removals/changes; nothing denotes FREE.
 Only the union of changed rows' ancestor paths is recomputed.
 """
-function cir_update!(s::SequentialCIRState{N},changes::AbstractDict) where N
+function cir_update!(s::SequentialCIRState,changes::AbstractDict)
     for (key,a) in changes
         haskey(s.index,key) && key[1]<=ntests(s.instance) || throw(ArgumentError("invalid CIR row"))
         (a===nothing || a isa Bool) || throw(ArgumentError("CIR action must be Bool or nothing"))
@@ -185,14 +180,14 @@ function cir_update!(s::SequentialCIRState{N},changes::AbstractDict) where N
         cir_recompute!(s,j)
     end
     # Counts preserved positions, not dictionary lookups. Terminals included.
-    s.stats.messages_reused+=N*(length(s.keys)-length(affected))
+    s.stats.messages_reused+=2*(length(s.keys)-length(affected))
     s.stats.update_time+=(time_ns()-t)/1e9
     if s.mode==:reference
         p=PartialSequentialOilPolicy(Dict(s.keys[j]=>Bool(a) for (j,a) in enumerate(s.status)
             if a>=0))
         ref=sequential_cir_reference(s.instance,p)
         for j in eachindex(s.keys)
-            s.messages[j]=ntuple(v->ref.messages[s.keys[j]][v],Val(N))
+            s.messages[j]=ref.messages[s.keys[j]]
         end
     end
     s.messages[1]
@@ -213,15 +208,19 @@ function cir_rollback!(s::SequentialCIRState,checkpoint::Int)
     s.messages[1]
 end
 
-function solve_sequential_cir(x::OilInstance;bound=:full_information,max_rows=24,
-        progress_every=0,progress_io=stderr,time_limit=Inf,mode=:cached,
-        consolidated=false,root_certificate=true)
-    consolidated && bound!==nothing && throw(ArgumentError("consolidated CIR has no primary bound"))
-    !consolidated && !root_certificate && throw(ArgumentError("historical CIR keeps its root certificate"))
+function report_sequential_progress(io,variant,stats,depth,best,ub,start)
+    println(io,"sequential_irbb variant=",variant," nodes=",stats.visited,
+        " depth=",depth," incumbent=",best," upper_bound=",ub,
+        " elapsed=",(time_ns()-start)/1e9)
+    flush(io)
+end
+
+"""U/L-only CIR. The DFS maintains ancestor-closed fixings."""
+function solve_sequential_cir(x::OilInstance;max_rows=24,
+        progress_every=0,progress_io=stderr,time_limit=Inf,mode=:cached,root_certificate=true)
     (time_limit>0 && !isnan(time_limit)) || throw(ArgumentError("positive time limit required"))
     start=time_ns(); rows=sequential_policy_rows(x;max_rows)
     stats=SearchStats(cir=CIRStats()); e=OilEvaluator(x)
-    primary=consolidated ? nothing : SequentialProbingBound(e,bound)
     candidate=optimize_sequential_drilling(x,Dict(k=>false for k in rows))
     best=candidate.value; bestpolicy=candidate.policy; stats.evaluations=1; stats.incumbent_updates=1
     full=root_certificate ? operating_value(e,full_mask(x)) : nothing
@@ -230,10 +229,9 @@ function solve_sequential_cir(x::OilInstance;bound=:full_information,max_rows=24
     stats.root_upper_bound=root_certificate ? max(best,nontrivial) : nothing
     if root_certificate && nontrivial<=best
         stats.visited=1; stats.pruned=1; stats.root_certificates=1
-        !consolidated && (stats.pruned_by_cost_bound=1)
         return SearchResult(best,bestpolicy,best,best,:optimal_exact,0.,(time_ns()-start)/1e9,stats)
     end
-    t=time_ns(); s=SequentialCIRState(x;mode,message_count=consolidated ? 2 : 3); stats.cir=s.stats
+    t=time_ns(); s=SequentialCIRState(x;mode); stats.cir=s.stats
     stats.cir.initial_state_time=(time_ns()-t)/1e9
     stats.bound_time+=stats.cir.initial_state_time
     !root_certificate && (stats.root_upper_bound=s.messages[1][1])
@@ -258,24 +256,15 @@ function solve_sequential_cir(x::OilInstance;bound=:full_information,max_rows=24
             s.stats.physical_evaluations_avoided+=1
         end
         t=time_ns()
-        ubprimary=nothing; ubcost=nothing
-        ub=if consolidated
-            s.messages[1][1]
-        else
-            ubprimary=upper_bound(primary,p); ubcost=full-s.messages[1][3]
-            min(ubprimary,ubcost,s.messages[1][1])
-        end
+        ub=s.messages[1][1]
         stats.bound_evaluations+=1; s.stats.bound_evaluations+=1
         stats.bound_time+=(time_ns()-t)/1e9
         depth==0 && (stats.root_upper_bound=ub)
         progress_every>0 && stats.visited%progress_every==0 &&
-            report_sequential_progress(progress_io,consolidated ? :cir : :combined_cir,stats,depth,best,ub,start)
+            report_sequential_progress(progress_io,:cir,stats,depth,best,ub,start)
         if ub<=best
             stats.pruned+=1
-            if consolidated; s.stats.pruned_by_cir+=1
-            elseif ubprimary<=best; stats.pruned_by_primary_bound+=1
-            elseif ubcost<=best; stats.pruned_by_cost_bound+=1
-            else; s.stats.pruned_by_cir+=1; end
+            s.stats.pruned_by_cir+=1
             return
         end
         k=findfirst(key->!haskey(p.actions,key),reachable)
@@ -297,13 +286,7 @@ function solve_sequential_cir(x::OilInstance;bound=:full_information,max_rows=24
         interrupted ? :time_limit : :optimal_exact,0.,(time_ns()-start)/1e9,stats)
 end
 
-"""Recommended U/L-only search. The DFS maintains ancestor-closed fixings.
-Primary-bound selections are rejected; the optional root certificate is retained.
-"""
-function solve_sequential_cir_consolidated(x::OilInstance;bound=nothing,kwargs...)
-    bound===nothing || throw(ArgumentError("variant=:cir does not accept FI or Legacy"))
-    solve_sequential_cir(x;bound=nothing,consolidated=true,kwargs...)
-end
+const solve_sequential_cir_consolidated = solve_sequential_cir
 
 export sequential_cir_reference, CIRStats, SequentialCIRState
 export cir_checkpoint, cir_update!, cir_rollback!, solve_sequential_cir

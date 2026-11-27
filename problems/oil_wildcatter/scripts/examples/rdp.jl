@@ -6,5 +6,5 @@ instance = generate_oil(tests, seed)
 result = solve_rdp(instance)
 
 println("status: ", result.status)
-println("unshifted objective: ", result.value)
-println("recovered policy value (exact rational): ", result.policy_value)
+println("unshifted objective: ", result.nominal_value)
+println("recovered policy value (exact rational): ", result.policy===nothing ? nothing : evaluate_policy(instance,result.policy))

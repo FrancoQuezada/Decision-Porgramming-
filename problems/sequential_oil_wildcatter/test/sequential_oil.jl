@@ -23,18 +23,11 @@ end
     completion=complete_sequential_testing(x,p)
     @test completion[(2,(2,))]
     @test !completion[(1,())] && !completion[(2,(1,))]
-    @test sequential_global_sets(x,p)==(required=UInt64(0),forbidden=UInt64(0))
-    for a in (false,true)
-        q=PartialSequentialOilPolicy(Dict((2,h)=>a for h in ((0,),(1,),(2,))))
-        sets=sequential_global_sets(x,q)
-        @test (a ? sets.required : sets.forbidden)==2
-    end
     @test_throws ArgumentError PartialSequentialOilPolicy(Dict((1,())=>2))
     @test_throws ArgumentError complete_sequential_testing(x,PartialSequentialOilPolicy(Dict((2,(3,))=>1)))
     @test_throws ArgumentError complete_sequential_testing(x,PartialSequentialOilPolicy(Dict((2,())=>1)))
     @test_throws ArgumentError optimize_sequential_drilling(x,Dict((1,())=>false))
-    @test_throws ArgumentError solve_sequential_probing(x;bound=:dp)
-    @test_throws ArgumentError solve_sequential_probing(x;max_rows=3)
+    @test_throws ArgumentError solve_sequential_cir(x;max_rows=3)
     @test_throws ArgumentError solve_sequential_dp(x;max_histories=4)
     @test_throws ArgumentError build_sequential_rdp(x;max_segments=3)
     @test_throws ArgumentError solve_rjt(x;max_tests=1)
@@ -58,13 +51,10 @@ end
     @test d.value>solve_probing(x).value
     @test d.policy.testing[(1,())]
     @test !d.policy.testing[(2,(1,))] && d.policy.testing[(2,(2,))]
-    # A complete policy with no tests has a genuinely loose FI leaf bound.
-    leaf=PartialSequentialOilPolicy(Dict(k=>false for k in rows))
-    @test upper_bound(SequentialProbingBound(OilEvaluator(x),:full_information),leaf)>
-        optimize_sequential_drilling(x,leaf.actions).value
+
 end
 
-@testset "Every partial testing policy: exhaustive completions and both bounds" begin
+@testset "Every partial testing policy: exhaustive completions and CIR bounds" begin
     cases=vec([generate_oil(m,seed;states=nr,report_states=nr)
         for m in 1:2,seed in (7,26),nr in (2,3)])
     append!(cases,[adaptive_oil_witness(),generate_oil(2,9;states=2,kind=:redundant),
@@ -74,8 +64,6 @@ end
     push!(cases,OilInstance([1//2,1//2],[1 0;0 1],reports,[-100,150],[1000,1000]))
     for x in cases
         rows=sequential_policy_rows(x); completions=all_testing_completions(x)
-        fi=SequentialProbingBound(OilEvaluator(x),:full_information)
-        legacy=SequentialProbingBound(OilEvaluator(x),:legacy_nonsequential)
         for assignment in Iterators.product(ntuple(_ -> -1:1,length(rows))...)
             p=PartialSequentialOilPolicy(Dict(rows[j]=>assignment[j]
                 for j in eachindex(rows) if assignment[j]>=0))
@@ -86,27 +74,25 @@ end
             @test all(dp.policy.testing[k]==a for (k,a) in p.actions)
             completed=complete_sequential_testing(x,p)
             @test all(completed[k]==a for (k,a) in p.actions)
-            @test upper_bound(fi,p)>=upper_bound(legacy,p)>=target
+            @test sequential_cir_reference(x,p).upper>=target
         end
     end
 end
 
-@testset "Sequential dense RDP dimensions, reduced equivalence and package kernels" begin
+@testset "Sequential dense RDP dimensions, exact agreement and package kernels" begin
     for (m,nv,nc) in ((1,26,19),(2,170,79),(3,1194,319))
         x=generate_oil(m,7)
-        b=build_sequential_rdp(x;dense=true)
+        b=build_sequential_rdp(x)
         @test JuMP.num_variables(b.model)==nv
         @test JuMP.num_constraints(b.model;count_variable_in_set_constraints=false)==nc
         if isfile(SO.paper_oil_path())
             paper=solve_paper_rdp(x;optimizer=JuMP.optimizer_with_attributes(SO.HiGHS.Optimizer,"threads"=>1))
             @test (paper.variables,paper.constraints)==((26,19),(164,70),(1158,265))[m]
         end
-        seq=solve_sequential_rdp(x;dense=true)
-        reduced=solve_sequential_rdp(x)
-        @test seq.status==reduced.status==MOI.OPTIMAL
-        @test seq.policy_value==reduced.policy_value==solve_sequential_dp(x).value
+        seq=solve_sequential_rdp(x)
+        @test seq.status==MOI.OPTIMAL
+        @test seq.policy_value==solve_sequential_dp(x).value
         @test isapprox(seq.value,Float64(seq.policy_value);atol=1e-7,rtol=1e-9)
-        @test reduced.variables<seq.variables
         a=oil_diagram(x); b=oil_diagram(x;sequential=true)
         @test a.X==b.X
         @test a.Y==b.Y
@@ -122,7 +108,7 @@ end
     for m in 0:2, seed in (7,26), kind in (:informative,:uninformative,:redundant,:heterogeneous)
         push!(cases,generate_oil(m,seed;states=2,kind))
     end
-    # Three-stage binary-report B&B, with the intentionally loose FI bound.
+    # Three-stage binary-report B&B, with the consolidated CIR bound.
     push!(cases,generate_oil(3,7;states=2))
     # Deterministic reports, unused report states, zero-probability oil, high/zero costs,
     # non-square state spaces, and always-negative drilling gain.
@@ -136,16 +122,12 @@ end
         @test dp.value>=nonseq.value
         ntests(x)<=1 && @test dp.value==nonseq.value
         @test evaluate_policy(x,dp.policy)==dp.value
-        for option in (:full_information,:legacy_nonsequential)
-            b=solve_sequential_probing(x;bound=option)
-            @test b.status==:optimal_exact
-            @test b.value==b.lower_bound==b.upper_bound==dp.value==evaluate_policy(x,b.policy)
-            @test b.stats.visited==2*b.stats.expanded+1
-            @test b.stats.evaluations==b.stats.visited
-            @test b.stats.pruned<=b.stats.visited-b.stats.expanded
-            @test b.stats.cache_hits+b.stats.bound_policy_evaluations==b.stats.visited
-        end
-        for (solve,target) in ((solve_rdp,nonseq.value),(solve_rjt,nonseq.value),
+        b=solve_sequential_cir(x;max_rows=100)
+        @test b.status==:optimal_exact
+        @test b.value==b.lower_bound==b.upper_bound==dp.value==evaluate_policy(x,b.policy)
+        @test b.stats.visited==2*b.stats.expanded+1
+        @test b.stats.pruned<=b.stats.visited-b.stats.expanded
+        for (solve,target) in ((solve_rjt,nonseq.value),
                 (solve_sequential_rdp,dp.value),(solve_sequential_rjt,dp.value))
             r=solve(x)
             @test r.status==MOI.OPTIMAL

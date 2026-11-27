@@ -1,4 +1,4 @@
-# Common controls applied equally to both formulations and both configurations.
+# Common controls applied equally to the active Oil formulations.
 # TimeLimit is replaced with the remaining full-procedure budget at optimize!.
 [common]
 CPXPARAM_Threads = 1
@@ -11,28 +11,3 @@ CPXPARAM_MIP_Limits_TreeMemory = 8192.0
 
 # No optimization strategy/tolerance overrides: native CPLEX defaults remain.
 [CPLEX-Default]
-
-# Approximation to the intention of Terho et al. (2026), Table 1.
-# CPLEX has separate heuristic/cut controls; these are not Gurobi equivalents.
-[CPLEX-PaperStyle]
-CPXPARAM_Preprocessing_Presolve = 0
-CPXPARAM_MIP_Strategy_HeuristicFreq = -1
-CPXPARAM_MIP_Strategy_RINSHeur = -1
-CPXPARAM_MIP_Strategy_FPHeur = -1
-CPXPARAM_MIP_Strategy_SubAlgorithm = 2
-CPXPARAM_Emphasis_MIP = 2
-CPXPARAM_MIP_Cuts_BQP = 1
-CPXPARAM_MIP_Cuts_Cliques = 1
-CPXPARAM_MIP_Cuts_Covers = 1
-CPXPARAM_MIP_Cuts_Disjunctive = 1
-CPXPARAM_MIP_Cuts_FlowCovers = 1
-CPXPARAM_MIP_Cuts_Gomory = 1
-CPXPARAM_MIP_Cuts_GUBCovers = 1
-CPXPARAM_MIP_Cuts_Implied = 1
-CPXPARAM_MIP_Cuts_LiftProj = 1
-CPXPARAM_MIP_Cuts_LocalImplied = 1
-CPXPARAM_MIP_Cuts_MCFCut = 1
-CPXPARAM_MIP_Cuts_MIRCut = 1
-CPXPARAM_MIP_Cuts_PathCut = 1
-CPXPARAM_MIP_Cuts_RLT = 1
-CPXPARAM_MIP_Cuts_ZeroHalfCut = 1

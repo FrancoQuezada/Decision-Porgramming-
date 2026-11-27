@@ -19,6 +19,23 @@ CASES = {
     "informative": ["sequential_informative_2026_11/execution", "sequential_cir_comparison/20261111_combined_cir_v1",
                     "sequential_cir_consolidated/20261112_v1"],
 }
+METHODS = {
+    EX: {"RDP Corrected": ("RDP", "CPLEX-Default"), "RJT": ("RJT", "CPLEX-Default"),
+         "IRBB probing": ("IR-B&B", "none")},
+    SEQ: {"rdp": ("RDP", "CPLEX-Default"), "rjt": ("RJT", "CPLEX-Default"),
+          "cir": ("IR-B&B CIR", "none")},
+}
+
+
+def active_method(problem, row):
+    entry = METHODS[problem].get(row["method"])
+    if entry is None or row["solver_configuration"] != entry[1]:
+        return None
+    if row["method"] == "cir" and (row["variant"] != "cir" or row.get("bound")):
+        return None
+    return entry[0]
+
+
 GROUP = ["campaign", "scientific_protocol", "operational_epoch", "family", "tests", "profile",
          "method", "solver_configuration", "time_limit_seconds"]
 
@@ -115,7 +132,11 @@ def sequential(family):
                    "absolute_gap", "lower_bound_exact", "upper_bound_exact", "preprocessing_seconds",
                    "construction_seconds", "optimization_seconds", "solver_seconds", "process_wall_seconds",
                    "elapsed_censored_seconds", "milp_nodes", "bound_evaluations", "cache_hits", "cache_misses",
-                   "termination_reason", "julia_version", "solver_version", "computation_threads", "pruned_nodes",
+                   "termination_reason", "julia_version", "solver_version", "computation_threads",
+                   "pruned_nodes", "expanded_nodes", "evaluations", "policy_evaluations", "bound_policy_evaluations",
+                   "root_certificates", "root_lower_bound", "root_upper_bound", "bound_time", "evaluation_time",
+                   "incumbent_updates", "maximum_depth", "maximum_stack_size", "unreachable_decisions_eliminated",
+                   "variables", "constraints", "shift", "native_mip_gap", "raw_status", "policy_sha256",
                    "allocated_bytes", "peak_observed_rss_bytes", "compilation_seconds", "validation_seconds")}
             row.update(family=family, campaign=campaign, time_limit_seconds=j.get("time_seconds"),
                        instance_file=j["instance"], elapsed_seconds=j.get("elapsed"), search_nodes=j.get("irbb_nodes"),
@@ -189,22 +210,86 @@ def summary(rows):
                    median_speedup_vs_rdp_default=statistics.median(ratios) if ratios else None)
 
 
+TABLE_NAMES = {
+    (EX, "original"): "Extended Oil Wildcatter — Original instances",
+    (EX, "informative"): "Extended Oil Wildcatter — Informative instances",
+    (SEQ, "original"): "Sequential Extended Oil Wildcatter — Original instances",
+    (SEQ, "informative"): "Sequential Extended Oil Wildcatter — Informative instances",
+}
+
+
+def main_table(problem, family, rows):
+    catalog = ROOT / "problems" / problem / "instances" / family / "catalog.csv"
+    sizes = sorted({int(row["tests"]) for row in read_csv(catalog)})
+    methods = list(dict.fromkeys(name for name, _ in METHODS[problem].values()))
+    table = []
+    for size in sizes:
+        cells = []
+        for method in methods:
+            subset = [r for r in rows if int(r["tests"]) == size and active_method(problem, r) == method]
+            planned = {r["instance_sha256"] for r in subset}
+            if not planned:
+                cells.append("—")
+                continue
+            optimal = [r for r in subset if certified(r)]
+            require(len({r["instance_sha256"] for r in optimal}) == len(optimal),
+                    "Competing certified timings for one planned instance")
+            times = defaultdict(list)
+            for row in optimal:
+                if row.get("elapsed_seconds") not in ("", None):
+                    key = (row["campaign"], row["scientific_protocol"], row["operational_epoch"])
+                    times[key].append(float(row["elapsed_seconds"]))
+            means = [f"{statistics.mean(values):.3f}" for _, values in sorted(times.items())]
+            time = " / ".join(means) or "—"
+            cells.append(f"{time} ({len(optimal)}/{len(planned)})")
+        table.append([str(size), *cells])
+    return ["M", *methods], table
+
+
+def publish_tables(tables):
+    markdown = ["# Resultados vigentes"]
+    tex = []
+    for (problem, family), (headers, table) in tables.items():
+        title = TABLE_NAMES[problem, family]
+        base = f"../problems/{problem}/results/{family}"
+        markdown.extend(["", f"## {title}", "",
+                         f"[Detalle]({base}/results_by_instance.csv) · [Resumen por protocolo]({base}/summary.csv)", "",
+                         "| " + " | ".join(headers) + " |", "| ---: | ---: | ---: | ---: |"])
+        markdown.extend("| " + " | ".join(row) + " |" for row in table)
+        slash = chr(92)
+        def latex_row(row):
+            return " & ".join(cell.replace("&", slash+"&").replace("—", "--") for cell in row)+ " " + slash*2
+        tex.extend(slash+x for x in ("begin{table}[H]", "centering",
+                   "caption{"+title.replace(" — ", " · ")+"}", "begin{tabular}{rrrr}", "toprule"))
+        tex.extend([latex_row(headers), slash+"midrule"])
+        tex.extend(latex_row(row) for row in table)
+        tex.extend([slash+"bottomrule", slash+"end{tabular}", slash+"end{table}", ""])
+    methodology = (ROOT / "docs" / "results_methodology.md").read_text().strip()
+    newline = chr(10)
+    (ROOT / "docs" / "RESULTS.md").write_text(newline.join(markdown) + newline*2 + methodology + newline)
+    (ROOT / "paper" / "oil_results.tex").write_text(newline.join(tex))
+
+
 def main():
     p = argparse.ArgumentParser(description=__doc__)
-    p.add_argument("--from-archive", action="store_true", help="verify archived inputs and records before exporting")
+    p.add_argument("--from-archive", action="store_true", help="verify saved records and rebuild the active exports")
     args = p.parse_args()
     ex = list(ex_ante()) if args.from_archive else []
+    tables = {}
     for problem in (EX, SEQ):
         for family in CASES:
             folder = ROOT / "problems" / problem / "results" / family
             detail = folder / "results_by_instance.csv"
             if args.from_archive:
                 records = [r for r in ex if r["family"] == family] if problem == EX else list(sequential(family))
-                write_csv(detail, records)
+                write_csv(detail, [r for r in records if active_method(problem, r)])
             rows = read_csv(detail)
+            require(all(active_method(problem, r) for r in rows), f"Archived method in {detail}")
             write_csv(folder / "summary.csv", list(summary(rows)))
+            tables[problem, family] = main_table(problem, family, rows)
             print(problem, family, len(rows), sum(certified(r) for r in rows))
 
+    publish_tables(tables)
 
 if __name__ == "__main__":
     main()

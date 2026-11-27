@@ -1,38 +1,5 @@
 """Operational memory reservations and explainable admission decisions."""
-import math
-
 GIB = 1024**3
-
-
-def reservation(job,c):
-    return reservation_details(job,c)['reservation_bytes']
-
-
-def reservation_details(job,c):
-    method, m = job['algorithm'],job['tests']
-    floor = c['memory_reservations'][method+'_gib_by_tests'][m-1]*GIB
-    groups=[r for r in c.get('_memory_calibration',{}).get('groups',[]) if r['algorithm']==method and r['tests']==m
-            and r.get('states',3)==job.get('states') and r.get('reports',3)==job.get('reports')]
-    exact=[r for r in groups if r.get('solver_configuration')==job['solver_configuration'] and
-           (r.get('time_seconds',c['limits']['time_seconds'])==c['limits']['time_seconds'])]
-    qualified=[r for r in exact if r.get('complete_samples',0)+r.get('full_budget_censored_samples',0)
-               >=c['memory_estimates']['minimum_samples']]
-    selected=qualified or exact or groups
-    calibrated=bool(qualified)
-    if calibrated:
-        floor=c['memory_reservations']['calibrated_min_gib']*GIB
-    factor=c['memory_estimates']['observed_safety_factor']
-    if any(r.get('censored_samples',0) for r in selected):
-        factor=max(factor,c['memory_estimates']['censored_safety_factor'])
-    observed=max((r['maximum_bytes'] for r in selected),default=0)
-    padded=observed*factor+c['memory_estimates']['observed_margin_gib']*GIB if observed else 0
-    predicted=max(floor,padded,job.get('estimated_memory_bytes',0))
-    quantum=c['memory_estimates']['reservation_quantum_gib']*GIB
-    return dict(reservation_bytes=math.ceil(predicted/quantum)*math.ceil(quantum),
-                reservation_source='solver_calibrated' if calibrated else 'conservative_fallback',
-                calibration_samples=sum(r['samples'] for r in selected),
-                calibration_censored_samples=sum(r.get('censored_samples',0) for r in selected),
-                calibration_maximum_bytes=observed,calibration_safety_factor=factor)
 
 
 def launch_memory(job,c):
