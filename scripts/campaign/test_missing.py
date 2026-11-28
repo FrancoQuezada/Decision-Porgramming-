@@ -12,7 +12,7 @@ from protocol import digest, fingerprint, signature
 from run import configuration, memory_estimate
 from scheduler import GIB, ROOT, atomic_json, execute_campaign, read_results, scheduler_lock
 from scheduling import admission_details
-from consolidate_results import active_results, main_table, merge_results, summary, revalidate_objective
+from consolidate_results import active_results, main_table, merge_results, summary, revalidate_objective, revalidate_sequential_objective, capped_time
 
 
 class MissingPlanTests(unittest.TestCase):
@@ -185,3 +185,25 @@ class ObjectiveRevalidationTests(unittest.TestCase):
             self.assertEqual(accepted[key], source[key])
         self.assertFalse(revalidate_objective(accepted))
         self.assertEqual(configuration()["tolerances"]["objective_absolute"], 0.1)
+
+    def test_historical_sequential_revalidation_and_capped_times(self):
+        source = dict(method="rjt", status="ERROR", termination_reason="OBJECTIVE_POLICY_MISMATCH",
+                      raw_status="integer optimal, tolerance", feasibility_status="FEASIBLE_EXACT_POLICY",
+                      policy_sha256="policy", source_sha256="source", instance_sha256="input",
+                      policy_value_exact="100//1", lower_bound=100., upper_bound=100.05,
+                      physical_value=100., elapsed_seconds=12., physical_certified_optimal=False)
+        ref = dict(method="cir", status="OPTIMAL", physical_certified_optimal=True,
+                   policy_value_exact="100//1", source_sha256="independent")
+        for changes in (dict(upper_bound=100.11), dict(policy_value_exact="101//1"),
+                        dict(raw_status="time limit"), dict(termination_reason="INCONSISTENT_BOUND")):
+            self.assertFalse(revalidate_sequential_objective(dict(source, **changes), {"input": ref}))
+        self.assertFalse(revalidate_sequential_objective(source.copy(), {}))
+        row = source.copy()
+        self.assertTrue(revalidate_sequential_objective(row, {"input": ref}))
+        self.assertEqual(row["status"], "OPTIMAL")
+        self.assertEqual(row["revalidation_reference_sha256"], "independent")
+        self.assertNotIn("nominal_value", row)
+        self.assertEqual(capped_time(row), 12.)
+        self.assertEqual(capped_time(dict(status="TIME_LIMIT", time_limit_seconds="3600")), 3600.)
+        self.assertIsNone(capped_time(dict(status="MEMORY_LIMIT", elapsed_seconds=200)))
+        self.assertIsNone(capped_time(dict(status="SKIPPED_RESOURCE")))

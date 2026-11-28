@@ -329,6 +329,56 @@ def revalidate_objective(row):
     return True
 
 
+def revalidate_sequential_objective(row, references):
+    """Historical RJT exports lack the nominal objective; use an exact CIR certificate.
+
+    Do not invent an objective discrepancy. Preserve the original source and record
+    the observed bound width separately from the independent exact certificate.
+    """
+    if (row.get("method") != "rjt" or row.get("status") != "ERROR" or
+            row.get("termination_reason") != "OBJECTIVE_POLICY_MISMATCH" or
+            not (row.get("raw_status") or "").startswith("integer optimal") or
+            row.get("feasibility_status") != "FEASIBLE_EXACT_POLICY" or
+            not row.get("policy_sha256") or not row.get("source_sha256")):
+        return False
+    ref = references.get(row.get("instance_sha256"))
+    if ref is None or not ref.get("source_sha256"):
+        return False
+    try:
+        value = exact(row)
+        lower, upper, physical = (float(row[k]) for k in
+                                  ("lower_bound", "upper_bound", "physical_value"))
+        width = upper - lower
+    except (KeyError, TypeError, ValueError, ZeroDivisionError):
+        return False
+    if not (value is not None and value == exact(ref) and
+            math.isfinite(width) and lower == physical and
+            0 <= width <= MILP_OBJECTIVE_ATOL):
+        return False
+    row.update(original_validation_status=row["status"],
+               original_validation_reason=row["termination_reason"],
+               status="OPTIMAL", termination_reason="OPTIMAL_REVALIDATED",
+               physical_certified_optimal=True,
+               certificate_basis="INDEPENDENT_EXACT_CIR_REFERENCE_MATCH",
+               revalidation_reference_sha256=ref["source_sha256"],
+               revalidation_bound_difference=width)
+    return True
+
+
+def capped_time(row):
+    """Observed certified solve time or the declared censoring limit for a timeout."""
+    if certified(row) and row.get("elapsed_seconds") not in (None, ""):
+        return float(row["elapsed_seconds"])
+    if row["status"] == "TIME_LIMIT":
+        limit = float(row["time_limit_seconds"])
+        require(math.isfinite(limit) and limit > 0, "Invalid time limit")
+        return limit
+    return None
+
+
+MEMORY_STATUSES = {"MEMORY_LIMIT", "GLOBAL_MEMORY_LIMIT", "OUT_OF_MEMORY", "JOB_MEMORY_LIMIT"}
+
+
 def compatible_key(row):
     return tuple(str(row[k] or "") for k in GROUP if k not in ("method", "solver_configuration"))
 
@@ -354,6 +404,7 @@ def summary(rows):
         def numbers(records, field):
             return [float(r[field]) for r in records if r.get(field) not in ("", None)]
         times = numbers(complete, "elapsed_seconds")
+        capped = [t for r in group if (t := capped_time(r)) is not None]
         gaps = numbers(group, "relative_gap")
         nodes = [float(v) for r in complete for v in [r.get("search_nodes") if r.get("search_nodes")
                  not in (None, "") else r.get("milp_nodes")] if v not in (None, "")]
@@ -373,7 +424,10 @@ def summary(rows):
                    median_seconds=statistics.median(times) if times else None, gap_count=len(gaps),
                    mean_relative_gap=statistics.mean(gaps) if gaps else None, node_count=len(nodes),
                    mean_nodes=statistics.mean(nodes) if nodes else None, speedup_pairs=len(ratios),
-                   median_speedup_vs_rdp_default=statistics.median(ratios) if ratios else None)
+                   median_speedup_vs_rdp_default=statistics.median(ratios) if ratios else None,
+                   timed_optima_or_timeouts=len(capped),
+                   capped_mean_seconds=statistics.mean(capped) if capped else None,
+                   capped_median_seconds=statistics.median(capped) if capped else None)
 
 
 TABLE_NAMES = {
@@ -400,17 +454,21 @@ def main_table(problem, family, rows):
             optimal = [r for r in subset if certified(r)]
             require(len({r["instance_sha256"] for r in optimal}) == len(optimal),
                     "Competing certified timings for one planned instance")
-            times = defaultdict(list)
-            for row in optimal:
-                if row.get("elapsed_seconds") not in ("", None):
-                    key = (row["campaign"], row["scientific_protocol"], row["operational_epoch"])
-                    times[key].append(float(row["elapsed_seconds"]))
-            means = [f"{statistics.mean(values):.3f}" for _, values in sorted(times.items())]
-            time = " / ".join(means) or "—"
-            pending={r["instance_sha256"] for r in subset if r["status"]=="PENDING"}
-            terminal={r["instance_sha256"] for r in subset if r["status"] not in ("PENDING","MISSING_RECORD")}
-            remaining=len(pending-terminal)
-            suffix=f"; {remaining} pend." if remaining else ""
+            timed = [(r, t) for r in subset if (t := capped_time(r)) is not None]
+            require(len({r["instance_sha256"] for r, _ in timed}) == len(timed),
+                    "Competing timings for one planned instance")
+            times = [t for _, t in timed]
+            ml = len({r["instance_sha256"] for r in subset if r["status"] in MEMORY_STATUSES})
+            errors = len({r["instance_sha256"] for r in subset if r["status"] == "ERROR"})
+            pending = {r["instance_sha256"] for r in subset if r["status"] == "PENDING"}
+            terminal = {r["instance_sha256"] for r in subset if r["status"] not in ("PENDING", "MISSING_RECORD")}
+            remaining = len(pending-terminal)
+            if not times and not ml and not errors and not remaining:
+                cells.append("—")
+                continue
+            time = f"{statistics.mean(times):.3f}" if times else "—"
+            suffix = (f"; {ml} ML" if ml else "") + (f"; {errors} E" if errors else "")
+            suffix += f"; {remaining} pend." if remaining else ""
             cells.append(f"{time} ({len(optimal)}/{len(planned)}){suffix}")
         table.append([str(size), *cells])
     return ["M", *methods], table
@@ -463,6 +521,10 @@ def main():
             if incoming[problem,family]:
                 rows=merge_results(rows,incoming[problem,family])
             revalidated = sum(revalidate_objective(r) for r in rows)
+            if problem == SEQ:
+                references = {r["instance_sha256"]: r for r in rows
+                              if r["method"] == "cir" and certified(r) and exact(r) is not None}
+                revalidated += sum(revalidate_sequential_objective(r, references) for r in rows)
             require(all(active_method(problem, r) for r in rows), f"Archived method in {detail}")
             tables[problem, family] = main_table(problem, family, rows)
             exports.append((folder,rows,list(summary(rows)),revalidated))

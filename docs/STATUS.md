@@ -27,3 +27,7 @@ Los cuatro planes `pending-20261127-v1` contienen 40, 40, 40 y 15 trabajos, resp
 Pasaron 16 726 aserciones Julia y diez pruebas Python del planificador y del consolidado. Las pruebas sintéticas de los workers CIR y RJT certificaron ambos métodos con referencias físicas independientes, y una referencia cambiada produjo `EXACT_REFERENCE_MISMATCH`. CPLEX 22.1.1 abrió la licencia y superó la verificación del entorno. Las reservas de los tamaños grandes son estimaciones y el vigilante RSS aplica los límites por muestreo.
 
 `oil-active-v2` usa un máximo global de 12 procesos y los límites 12/8/4 por tamaño. La consolidación admite filas pendientes sin atribuirles tiempos ni certificados. Las cuatro campañas definitivas finalizaron. La reclasificación conserva los datos originales y no cambia los protocolos históricos. [Guía y configuración](pending_campaigns.md)
+
+## Reclasificación y tiempos de las tablas
+
+Las cuatro familias activas no contienen estados ERROR tras la reclasificación independiente de 13 RJT ex ante y cuatro RJT secuenciales. Las medias principales combinan óptimos y timeouts a 3600 s, sin separar por concurrencia. Los límites de memoria quedan excluidos e identificados. No se repitieron optimizaciones.
