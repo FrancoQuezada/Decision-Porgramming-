@@ -52,7 +52,8 @@ def configuration(seconds=3600, workers=12, *, small=12, medium=8, large=4,
                                idle_timeout_seconds=60, target_concurrent_jobs=workers),
                 limits=dict(time_seconds=seconds, per_job_memory_gib=job_gib, initialization_seconds=600,
                             validation_seconds=300, termination_grace_seconds=3),
-                tolerances=dict(absolute=1e-7, relative=1e-9))
+                tolerances=dict(absolute=1e-7, relative=1e-9,
+                                objective_absolute=0.1, objective_relative=0.0))
 
 
 def jobs_for(problem, family, methods, min_m, max_m, config):

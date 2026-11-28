@@ -12,7 +12,7 @@ from protocol import digest, fingerprint, signature
 from run import configuration, memory_estimate
 from scheduler import GIB, ROOT, atomic_json, execute_campaign, read_results, scheduler_lock
 from scheduling import admission_details
-from consolidate_results import active_results, main_table, merge_results, summary
+from consolidate_results import active_results, main_table, merge_results, summary, revalidate_objective
 
 
 class MissingPlanTests(unittest.TestCase):
@@ -154,3 +154,34 @@ class ConsolidationTests(unittest.TestCase):
             atomic_json(path,dict(result, status="ERROR"))
             with self.assertRaisesRegex(ValueError,"differs from the saved attempt"):
                 list(active_results(base))
+
+
+class ObjectiveRevalidationTests(unittest.TestCase):
+    def test_absolute_objective_tolerance_and_independent_certificate(self):
+        source = dict(method="RJT", campaign="extended_original_rjt/test",
+                      status="ERROR", termination_reason="OBJECTIVE_POLICY_MISMATCH",
+                      native_termination_status="OPTIMAL",
+                      feasibility_status="FEASIBLE_EXACT_POLICY", consistent_bounds=True,
+                      exact_reference_agreement=True, policy_sha256="policy", source_sha256="source",
+                      policy_value_exact="100//1", reference_exact="100//1",
+                      nominal_value=100.05, physical_value=100.0,
+                      elapsed_seconds=2.5, physical_certified_optimal=False)
+        for overrides in (dict(nominal_value=100.11), dict(reference_exact="101//1"),
+                          dict(consistent_bounds=False), dict(native_termination_status="TIME_LIMIT"),
+                          dict(status="TIME_LIMIT"), dict(policy_sha256=""),
+                          dict(exact_reference_agreement=False), dict(termination_reason="INCONSISTENT_BOUND")):
+            rejected = dict(source, **overrides)
+            before = rejected.copy()
+            self.assertFalse(revalidate_objective(rejected))
+            self.assertEqual(rejected, before)
+        accepted = source.copy()
+        self.assertTrue(revalidate_objective(accepted))
+        self.assertEqual(accepted["status"], "OPTIMAL")
+        self.assertTrue(accepted["physical_certified_optimal"])
+        self.assertEqual(accepted["original_validation_status"], "ERROR")
+        self.assertEqual(accepted["original_validation_reason"], "OBJECTIVE_POLICY_MISMATCH")
+        self.assertEqual(accepted["objective_absolute_tolerance"], 0.1)
+        for key in ("source_sha256", "nominal_value", "physical_value", "elapsed_seconds"):
+            self.assertEqual(accepted[key], source[key])
+        self.assertFalse(revalidate_objective(accepted))
+        self.assertEqual(configuration()["tolerances"]["objective_absolute"], 0.1)

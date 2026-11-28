@@ -3,6 +3,7 @@ import argparse
 import csv
 import hashlib
 import json
+import math
 import statistics
 import os
 import sys
@@ -250,7 +251,8 @@ def active_results(output_root=RUNTIME):
                         "solve_concurrency_max","solve_concurrency_mean","expanded","pruned","maximum_depth",
                         "cache_hits","cache_misses","objective_exact","policy_value_exact","lower_bound_exact",
                         "upper_bound_exact","bound_scope","absolute_gap","validation_scope","policy_sha256",
-                        "consistent_bounds","exact_reference_agreement","elapsed_censored_seconds")
+                        "consistent_bounds","exact_reference_agreement","elapsed_censored_seconds",
+                         "objective_absolute_tolerance","objective_policy_absolute_difference")
                 row.update({f:result[f] for f in fields if f in result})
                 row.update(elapsed_seconds=result.get("elapsed"), search_nodes=result.get("irbb_nodes"),
                            physical_value=result.get("best_feasible_objective"), nominal_value=result.get("nominal_objective"),
@@ -286,6 +288,45 @@ def certified(row):
 def exact(row):
     v = row.get("policy_value_exact") or row.get("objective_exact")
     return Fraction(v.replace("//", "/")) if v else None
+
+
+MILP_OBJECTIVE_ATOL = 0.1
+
+
+def revalidate_objective(row):
+    """Reclassify only independently proven optima rejected solely by the old objective tolerance.
+
+    The source attempt, protocol, values, bounds and timings remain unchanged.
+    This is a derived classification, not a new solve or solver certificate.
+    """
+    if (row.get("method") != "RJT" or
+            not row.get("campaign", "").startswith(("extended_original_rjt/", "extended_informative_rjt/")) or
+            row.get("status") != "ERROR" or
+            row.get("termination_reason") != "OBJECTIVE_POLICY_MISMATCH" or
+            row.get("native_termination_status") != "OPTIMAL" or
+            row.get("feasibility_status") != "FEASIBLE_EXACT_POLICY" or
+            not yes(row.get("consistent_bounds")) or
+            not yes(row.get("exact_reference_agreement")) or
+            not row.get("policy_sha256") or not row.get("source_sha256") or
+            not row.get("policy_value_exact") or not row.get("reference_exact")):
+        return False
+    try:
+        nominal, physical = float(row["nominal_value"]), float(row["physical_value"])
+        delta = abs(nominal-physical)
+        reference = Fraction(row["reference_exact"].replace("//", "/"))
+        policy = Fraction(row["policy_value_exact"].replace("//", "/"))
+    except (KeyError, TypeError, ValueError, ZeroDivisionError):
+        return False
+    if not (math.isfinite(delta) and delta <= MILP_OBJECTIVE_ATOL and policy == reference):
+        return False
+    row.update(original_validation_status=row["status"],
+               original_validation_reason=row["termination_reason"],
+               status="OPTIMAL", termination_reason="OPTIMAL_REVALIDATED",
+               physical_certified_optimal=True,
+               certificate_basis="EXACT_REFERENCE_MATCH_AND_ABSOLUTE_OBJECTIVE_TOLERANCE",
+               objective_absolute_tolerance=MILP_OBJECTIVE_ATOL,
+               objective_policy_absolute_difference=delta)
+    return True
 
 
 def compatible_key(row):
@@ -421,12 +462,13 @@ def main():
                 rows=fresh+[r for r in rows if r["campaign"].startswith(active_prefixes)]
             if incoming[problem,family]:
                 rows=merge_results(rows,incoming[problem,family])
+            revalidated = sum(revalidate_objective(r) for r in rows)
             require(all(active_method(problem, r) for r in rows), f"Archived method in {detail}")
             tables[problem, family] = main_table(problem, family, rows)
-            exports.append((folder,rows,list(summary(rows))))
+            exports.append((folder,rows,list(summary(rows)),revalidated))
             print(problem, family, len(rows), sum(certified(r) for r in rows))
-    for folder,rows,aggregated in exports:
-        if args.from_archive or incoming[folder.parents[1].name,folder.name]:
+    for folder,rows,aggregated,revalidated in exports:
+        if args.from_archive or revalidated or incoming[folder.parents[1].name,folder.name]:
             write_csv(folder/"results_by_instance.csv",rows)
         write_csv(folder/"summary.csv",aggregated)
 

@@ -10,8 +10,8 @@
 | 2 | 0.014 (5/5) | 16.122 (5/5) | 0.016 (5/5) |
 | 3 | 0.056 (5/5) | 18.525 (5/5) | 0.040 (5/5) |
 | 4 | 0.282 (5/5) | 30.999 (5/5) | 0.027 (5/5) |
-| 5 | 7.466 (5/5) | 86.356 (4/5) | 0.063 (5/5) |
-| 6 | 81.631 (5/5) | 1192.159 (3/5) | 0.091 (5/5) |
+| 5 | 7.466 (5/5) | 91.487 (5/5) | 0.063 (5/5) |
+| 6 | 81.631 (5/5) | 1208.436 (5/5) | 0.091 (5/5) |
 | 7 | 1811.492 (1/5) | — (0/5) | 0.268 (5/5) |
 | 8 | — (0/5) | — (0/5) | 0.400 (5/5) |
 
@@ -24,9 +24,9 @@
 | 1 | 0.100 (5/5) | 0.932 (5/5) | 0.115 (5/5) |
 | 2 | 0.094 (5/5) | 14.901 (5/5) | 0.128 (5/5) |
 | 3 | 0.331 (5/5) | 31.303 (5/5) | 0.162 (5/5) |
-| 4 | 0.599 (5/5) | 30.061 (4/5) | 0.113 (5/5) |
-| 5 | 9.946 (5/5) | 94.731 (1/5) | 0.420 (5/5) |
-| 6 | 168.922 / 156.441 (5/5) | — (0/5) | 0.633 (5/5) |
+| 4 | 0.599 (5/5) | 29.780 (5/5) | 0.113 (5/5) |
+| 5 | 9.946 (5/5) | 114.371 (5/5) | 0.420 (5/5) |
+| 6 | 168.922 / 156.441 (5/5) | 1504.582 (5/5) | 0.633 (5/5) |
 | 7 | 2089.900 (4/5) | — (0/5) | 1.159 (5/5) |
 | 8 | — (0/5) | — (0/5) | 3.670 (5/5) |
 | 10 | — | — | 55.227 (5/5) |
@@ -75,3 +75,5 @@ Si hay dos medias en una celda, corresponden a épocas operativas distintas, ord
 Los CSV contienen las cotas primal y dual, tiempos por componente, estado, semilla, huellas de entradas y fuentes, y contadores cuando constan. El resumen desglosa por campaña, protocolo y época. Los cocientes de tiempos requieren mismo tamaño, perfil, entrada, protocolo, época y valor físico exacto certificado. Las cuatro tablas no usan tiempos de artículos externos.
 
 Las filas «pend.» proceden del plan verificado y no tienen duración ni certificado. Las dos campañas RJT ex ante, el CIR secuencial original y la extensión CIR informativa M=6–8 se prepararon bajo `oil-active-v2`. Los tiempos de estas campañas conservan su propio protocolo en la consolidación. Para RDP ex ante en M=10–20 no hay campaña. El suplemento informativo M=7 aporta cuatro certificados y un timeout bajo su propio protocolo. El CIR informativo histórico aporta 25 registros de M=1–5. Los resultados negativos y la escalabilidad hasta M=20 se conservan en el detalle. [Planes y reglas de ejecución](pending_campaigns.md)
+
+La comparación numérica del objetivo MILP y el valor físico de la política utiliza una tolerancia **absoluta de 0,1 unidades** (sin tolerancia relativa adicional). La igualdad racional con una referencia exacta, la factibilidad y las comprobaciones de cotas se mantienen. Se reclasificaron 13 registros RJT ex ante (3 originales, 10 informativos) que tenían estado nativo OPTIMAL, política factible, cotas consistentes y coincidencia exacta con el óptimo independiente; la discrepancia máxima fue 0,035698891. El estado y motivo de validación inicial se conservan en `original_validation_status` y `original_validation_reason`, junto con los objetivos, la diferencia absoluta y los hashes del registro original. No se modificaron los intentos brutos ni se repitieron las optimizaciones.

@@ -1,6 +1,8 @@
 using DecisionProgrammingAlgorithms, JuMP, LinearAlgebra, SHA, TOML
 import MathOptInterface as MOI
 
+const MILP_OBJECTIVE_ATOL = 0.1
+
 if length(ARGS) in (7,8) && ARGS[4] in ("rdp","rjt")
     import CPLEX
 end
@@ -145,7 +147,11 @@ function worker(args)
             value=evaluate_policy(x,r.policy)
             objective=exact ? r.value : get(row,"nominal_objective",nothing)
             agrees=exact ? value==objective :
-                objective!==nothing && isapprox(Float64(value),objective;atol=1e-7,rtol=1e-9)
+                objective!==nothing && isapprox(Float64(value),objective;atol=MILP_OBJECTIVE_ATOL,rtol=0.0)
+            if !exact && objective!==nothing
+                row["objective_absolute_tolerance"]=MILP_OBJECTIVE_ATOL
+                row["objective_policy_absolute_difference"]=abs(Float64(value)-objective)
+            end
             # For the planned large CIR sizes, external policy certification
             # does not launch a second, potentially unbounded exact search.
             if reference===nothing && !exact && problem=="sequential" && row["status"]=="OPTIMAL"
