@@ -16,7 +16,7 @@ end
 
 function campaign_path(argument)
     destination = abspath(argument)
-    allowed = joinpath(ROOT, "experiments", "results")
+    allowed = joinpath(ROOT, "experiments")
     relpath(destination, allowed) == "." && error("choose a new campaign subdirectory")
     startswith(relpath(destination, allowed), "..") &&
         error("campaign must be below $(allowed)")
@@ -31,10 +31,10 @@ function informative_values(x)
     empty_value, full_value
 end
 
-function generate_campaign(destination)
+function generate_campaign(destination; sizes=SIZES, parent_manifest=nothing)
     mkpath(joinpath(destination, "instances"))
     records = Dict{String,Any}[]
-    for m in SIZES
+    for m in sizes
         accepted = 0
         candidate_index = 0
         while accepted < INSTANCES_PER_SIZE
@@ -76,20 +76,32 @@ function generate_campaign(destination)
         "master_seed" => MASTER_SEED,
         "generator_call" => "generate_oil(M, seed; kind=:informative)",
         "acceptance_rule" => "operating_value(FULL) > operating_value(EMPTY), exact Rational{BigInt}",
-        "sizes" => collect(SIZES),
+        "sizes" => collect(sizes),
         "instances_per_size" => INSTANCES_PER_SIZE,
         "records" => records,
     )
+    if parent_manifest!==nothing
+        manifest["parent_manifest_sha256"]=sha256_file(parent_manifest)
+        manifest["julia_version"]=string(VERSION)
+        manifest["seed_rule"]="MASTER_SEED + 100_000 * M + candidate_index"
+        manifest["candidate_order"]="candidate_index starts at 1; first five accepted per size"
+        manifest["oil_generator_sha256"]=sha256_file(joinpath(ROOT,"problems","oil_wildcatter",
+            "code","instances","OilWildcatter.jl"))
+    end
     atomic_toml(joinpath(destination, "manifest.toml"), manifest)
 end
 
 if abspath(PROGRAM_FILE) == @__FILE__
-    length(ARGS) == 1 || error("generate.jl CAMPAIGN_DIRECTORY")
-    destination = campaign_path(only(ARGS))
+    length(ARGS) in (1,2) && (length(ARGS)==1 || ARGS[2]=="--extension") ||
+        error("generate.jl OUTPUT_DIRECTORY [--extension]")
+    extension=length(ARGS)==2
+    destination=campaign_path(ARGS[1])
     mkpath(dirname(destination))
     staging = destination * ".generating.$(getpid())"
     ispath(staging) && error("generation staging path already exists: $(staging)")
-    generate_campaign(staging)
+    parent=extension ? joinpath(ROOT,"problems","sequential_oil_wildcatter","instances","informative","manifest.toml") : nothing
+    sizes=extension ? (6:8) : SIZES
+    generate_campaign(staging;sizes,parent_manifest=parent)
     mv(staging, destination)
-    println("Generated 25 hash-recorded instances; no optimization models were built: ", destination)
+    println("Generated ",length(sizes)*INSTANCES_PER_SIZE," hash-recorded instances: ",destination)
 end

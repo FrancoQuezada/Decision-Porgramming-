@@ -1,7 +1,7 @@
 using DecisionProgrammingAlgorithms, JuMP, LinearAlgebra, SHA, TOML
 import MathOptInterface as MOI
 
-if length(ARGS)==7 && ARGS[4] in ("rdp","rjt")
+if length(ARGS) in (7,8) && ARGS[4] in ("rdp","rjt")
     import CPLEX
 end
 
@@ -39,11 +39,18 @@ end
 
 function record_milp!(row,r)
     row["bound_scope"]="physical_float64_model"
+    row["native_termination_status"]=string(r.status)
+    row["native_primal_status"]=string(r.primal_status)
     for (key,names) in (
         "nominal_objective"=>(:nominal_value,:value),
         "best_upper_bound"=>(:nominal_upper_bound,:upper_bound),
         "preprocessing_seconds"=>(:preprocessing_time,),
         "construction_seconds"=>(:build_time,),
+        "diagram_preprocessing_seconds"=>(:diagram_preprocessing_time,),
+        "optimization_seconds"=>(:solve_time,),
+        "optimizer_time_limit_seconds"=>(:optimizer_time_limit,),
+        "policy_recovery_seconds"=>(:policy_recovery_time,),
+        "in_procedure_policy_evaluation_seconds"=>(:in_procedure_policy_evaluation_time,),
         "solver_seconds"=>(:solver_time,:solve_time),
         "milp_nodes"=>(:nodes,), "variables"=>(:variables,), "constraints"=>(:constraints,),
         "solver_version"=>(:solver_version,), "native_mip_gap"=>(:mip_gap,),
@@ -88,7 +95,8 @@ function save_policy(path,p)
 end
 
 function worker(args)
-    path,sha,problem,method,budget,folder,config=args
+    path,sha,problem,method,budget,folder,config=args[1:7]
+    reference=length(args)==8 && !isempty(args[8]) ? parse(Exact,args[8]) : nothing
     seconds=parse(Float64,budget)
     Threads.nthreads()==1 || error("one Julia computation thread required")
     BLAS.set_num_threads(1)
@@ -106,6 +114,7 @@ function worker(args)
         if method in ("rdp","rjt")
             factory,parameters=factory_for(config,seconds)
             row["solver"]="CPLEX"
+            row["cplex_jl_version"]=string(pkgversion(CPLEX))
             row["cplex_parameters"]=parameters
         end
         warm=method=="cir" ? generate_oil(2,71;states=2,costs=[0,0]) :
@@ -114,16 +123,22 @@ function worker(args)
         solve_job(warm,problem,method,30.,factory)
         row["warmup_seconds"]=(time_ns()-start)/1e9
         GC.gc()
-        atomic_toml(joinpath(folder,"started.toml"),Dict("monotonic_seconds"=>time_ns()/1e9))
+        atomic_toml(joinpath(folder,"started.toml"),Dict("monotonic_seconds"=>time_ns()/1e9,
+            "warmup_seconds"=>row["warmup_seconds"]))
         timed=@timed solve_job(x,problem,method,seconds,factory)
         r=timed.value
         row["elapsed"]=timed.time
         row["allocated_bytes"]=timed.bytes
         row["compilation_seconds"]=timed.compile_time
+        row["recompilation_seconds"]=timed.recompile_time
+        row["gc_seconds"]=timed.gctime
         exact=r isa SearchResult
         row["status"]=r.status===:optimal_exact ? "OPTIMAL" : uppercase(string(r.status))
         row["termination_reason"]=string(r.status)
         exact ? record_search!(row,r) : record_milp!(row,r)
+        if reference!==nothing
+            row["reference_exact"]=string(reference)
+        end
         atomic_toml(joinpath(folder,"solved.toml"),row)
         if r.policy!==nothing
             validation=time_ns()
@@ -131,13 +146,34 @@ function worker(args)
             objective=exact ? r.value : get(row,"nominal_objective",nothing)
             agrees=exact ? value==objective :
                 objective!==nothing && isapprox(Float64(value),objective;atol=1e-7,rtol=1e-9)
-            reference_agrees=true
-            if !exact && problem=="sequential" && row["status"]=="OPTIMAL"
-                reference=solve_sequential_dp(x)
-                reference_agrees=reference.value==value
-                row["exact_reference_value"]=string(reference.value)
-                row["exact_reference_agreement"]=reference_agrees
+            # For the planned large CIR sizes, external policy certification
+            # does not launch a second, potentially unbounded exact search.
+            if reference===nothing && !exact && problem=="sequential" && row["status"]=="OPTIMAL"
+                reference=solve_sequential_dp(x).value
             end
+            tol(a,b)=max(1e-7,1e-9*max(abs(a),abs(b)))
+            bound=get(row,"best_upper_bound",nothing)
+            bounds_ok=exact ? (r.lower_bound==value && value<=r.upper_bound &&
+                (row["status"]!="OPTIMAL" || r.upper_bound==value)) :
+                (bound===nothing ? row["status"]!="OPTIMAL" :
+                 Float64(value)-bound<=tol(Float64(value),bound))
+            if reference!==nothing
+                row["reference_exact"]=string(reference)
+                row["exact_reference_agreement"]=reference==value
+                if exact
+                    bounds_ok &= value<=reference<=r.upper_bound
+                else
+                    bounds_ok &= value<=reference
+                    if bound!==nothing
+                        q=Float64(reference)
+                        bounds_ok &= q-bound<=tol(q,bound)
+                    end
+                end
+            end
+            reference_mismatch=reference!==nothing && value!=reference && row["status"]=="OPTIMAL"
+            row["validation_scope"]=reference!==nothing ? "PHYSICAL_POLICY_AND_EXACT_REFERENCE" :
+                exact ? "PHYSICAL_POLICY_AND_EXACT_CIR_BOUNDS" : "PHYSICAL_POLICY_AND_NATIVE_MILP_CERTIFICATE"
+            row["consistent_bounds"]=bounds_ok
             policy_path=joinpath(folder,"policy.toml")
             save_policy(policy_path,r.policy)
             row["policy_file"]="policy.toml"
@@ -147,10 +183,17 @@ function worker(args)
             row["objective_policy_consistent"]=agrees
             row["feasibility_status"]="FEASIBLE_EXACT_POLICY"
             row["validation_seconds"]=(time_ns()-validation)/1e9
-            row["certified_optimal"]=row["status"]=="OPTIMAL" && agrees && reference_agrees
-            if !agrees || !reference_agrees
+            row["certified_optimal"]=row["status"]=="OPTIMAL" && agrees && bounds_ok && !reference_mismatch
+            if !agrees || !bounds_ok || reference_mismatch
                 row["status"]="ERROR"
-                row["termination_reason"]=agrees ? "POLICY_NOT_EXACTLY_OPTIMAL" : "OBJECTIVE_POLICY_MISMATCH"
+                row["termination_reason"]=!agrees ? "OBJECTIVE_POLICY_MISMATCH" :
+                    reference_mismatch ? "EXACT_REFERENCE_MISMATCH" : "INCONSISTENT_BOUND"
+            end
+        else
+            row["validation_scope"]="NO_RECOVERED_POLICY"
+            if row["status"]=="OPTIMAL"
+                row["status"]="ERROR"
+                row["termination_reason"]="MISSING_OPTIMAL_POLICY"
             end
         end
     catch err
@@ -164,6 +207,6 @@ function worker(args)
 end
 
 if abspath(PROGRAM_FILE)==@__FILE__
-    length(ARGS)==7 || error("worker.jl INSTANCE SHA256 PROBLEM METHOD SECONDS ATTEMPT_DIR SOLVER_CONFIG")
+    length(ARGS) in (7,8) || error("worker.jl INSTANCE SHA256 PROBLEM METHOD SECONDS ATTEMPT_DIR SOLVER_CONFIG [EXACT_REFERENCE]")
     worker(ARGS)
 end

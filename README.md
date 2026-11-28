@@ -32,7 +32,7 @@ python3 scripts/campaign/run.py prepare experiments/results/cir-new --methods ci
 python3 scripts/campaign/run.py status experiments/results/cir-new
 ```
 
-The explicit `run` command starts solves. Each new campaign records the `oil-active-v1` protocol.
+The explicit `run` command starts solves. Each new campaign records the `oil-active-v2` protocol. The four pending studies have a shared [preparation and execution guide](docs/pending_campaigns.md).
 
 ## Research record
 

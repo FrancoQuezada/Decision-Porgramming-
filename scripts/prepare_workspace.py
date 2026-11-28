@@ -18,6 +18,20 @@ def install(src, dest):
         shutil.copyfile(src, dest)
 
 
+def recover_original(path, expected):
+    """Use the frozen archive only if the catalog's working copy is absent."""
+    if not path.exists():
+        source = ROOT / "local_archive" / path.relative_to(ROOT)
+        if not source.is_file():
+            raise FileNotFoundError(f"Recover the original instance from its pinned source: {path}")
+        if hashlib.sha256(source.read_bytes()).hexdigest() != expected:
+            raise ValueError(f"Archived instance checksum mismatch: {source}")
+        install(source, path)
+    if hashlib.sha256(path.read_bytes()).hexdigest() != expected:
+        raise ValueError(f"Working instance checksum mismatch: {path}")
+
+
+
 def main():
     install(ROOT / "problems/maintenance/scripts/config/phase3.toml", ROOT / "experiments/configurations/phase3.toml")
     for problem in (EX, SEQ):
@@ -29,6 +43,8 @@ def main():
                     raise ValueError(f"Published input differs: {src}")
                 install(src, ROOT / row["historical_path"])
     install(SEQ / "instances/informative/manifest.toml", ROOT / "experiments/results/sequential_informative_2026_11/manifest.toml")
+    install(SEQ / "instances/informative/extension_manifest.toml",
+            ROOT / "experiments/instances/sequential_informative_extension/manifest.toml")
 
 
 if __name__ == "__main__":

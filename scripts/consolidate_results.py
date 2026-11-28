@@ -4,12 +4,19 @@ import csv
 import hashlib
 import json
 import statistics
+import os
+import sys
 from collections import Counter, defaultdict
 from fractions import Fraction
 from functools import lru_cache
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[1]
+sys.path.insert(0, str(ROOT/"scripts/campaign"))
+from missing import INPUT_FIELDS, RESULTS as RUNTIME, STUDIES
+from protocol import SCHEMA, signature, digest as current_digest
+from run import PROBLEMS, load_plan
+
 ARCHIVE = ROOT / "local_archive"
 RESULTS = ARCHIVE / "experiments/results"
 EX = "oil_wildcatter"
@@ -47,10 +54,12 @@ def read_csv(path):
 
 def write_csv(path, rows):
     path.parent.mkdir(parents=True, exist_ok=True)
-    with path.open("w", newline="") as stream:
+    staged=path.with_name(path.name+f".{os.getpid()}.tmp")
+    with staged.open("w", newline="") as stream:
         writer = csv.DictWriter(stream, list(dict.fromkeys(k for row in rows for k in row)), lineterminator="\n")
         writer.writeheader()
         writer.writerows(rows)
+    staged.replace(path)
 
 
 @lru_cache(None)
@@ -151,6 +160,121 @@ def sequential(family):
             yield row
 
 
+def active_results(output_root=RUNTIME):
+    """Read only validated plans from the four approved campaign directories."""
+    for number,(name,problem,family,method,low,high) in STUDIES.items():
+        for path in sorted((output_root/name).glob("*/protocol.json")):
+            output=path.parent
+            protocol=load_plan(output,verify_sources=False)
+            meta=protocol.get("metadata") or {}
+            require(protocol["schema"]==SCHEMA and meta.get("study")==number, f"Unexpected campaign: {output}")
+            result_dir=output/"jobs"
+            require(Counter(j["tests"] for j in protocol["jobs"])==Counter({m:5 for m in range(low,high+1)}),
+                    f"Campaign replaces or omits instances: {output}")
+            catalog=ROOT/"problems"/PROBLEMS[problem]/"instances"/family/"catalog.csv"
+            require(current_digest(catalog)==meta["catalog_sha256"], f"Catalog changed: {output}")
+            inputs={r["instance_id"]:r for r in read_csv(catalog)}
+            protocol_hash=signature(protocol)
+            job_ids={j["job_id"] for j in protocol["jobs"]}
+            require(len(job_ids)==len(protocol["jobs"]) and all(x.stem in job_ids for x in result_dir.glob("*.json")),
+                    f"Unexpected jobs: {output}")
+            for job in protocol["jobs"]:
+                require(job["method"]==method and job["problem"]==problem and job["dataset"]==family
+                        and job["solver_configuration"]==("CPLEX-Default" if method=="rjt" else "none"),
+                        f"Unexpected method or configuration: {job['job_id']}")
+                instance=inputs[job["instance_id"]]
+                require((instance["sha256"],int(instance["seed"]),int(instance["tests"]))==
+                        (job["file_sha256"],job["seed"],job["tests"]),
+                        f"Instance identity mismatch: {job['job_id']}")
+                require(job["instance_hash"]==job["file_sha256"]==current_digest(ROOT/job["instance"]),
+                        f"Physical input differs: {job['instance']}")
+                source=result_dir/(job["job_id"]+".json")
+                result={}
+                if source.is_file():
+                    result=json.loads(source.read_text())
+                    require(all(result.get(k)==job[k] for k in INPUT_FIELDS) and
+                            result.get("scientific_protocol_sha256")==protocol_hash and
+                            result.get("operational_epoch")==protocol_hash,
+                            f"Result differs from plan: {source}")
+                    attempt=result.get("attempt")
+                    if attempt:
+                        attempt_dir=output/"attempts"/job["job_id"]/f"{attempt:04d}"
+                        require(current_digest(attempt_dir/"record.json")==current_digest(source),
+                                f"Terminal record differs from the saved attempt: {source}")
+                        if result.get("policy_sha256"):
+                            require(current_digest(attempt_dir/"policy.toml")==result["policy_sha256"],
+                                    f"Policy checksum changed: {source}")
+                    else:
+                        require(result["status"]=="SKIPPED_RESOURCE" and not result["attempted"],
+                                f"Missing attempt: {source}")
+                    if result.get("certified_optimal"):
+                        require(result["status"]=="OPTIMAL" and result["feasibility_status"]=="FEASIBLE_EXACT_POLICY"
+                                and result.get("objective_policy_consistent") is True
+                                and result.get("consistent_bounds") is True and result.get("policy_sha256"),
+                                f"Incomplete certificate: {source}")
+                        if job.get("reference_exact"):
+                            require(result.get("policy_value_exact")==job["reference_exact"],
+                                    f"Exact reference disagrees: {source}")
+                else:
+                    source=path
+                session=result.get("execution_session")
+                require(session is None or session.isdecimal(), f"Invalid session identifier: {source}")
+                env_path=output/"sessions"/f"{session}.json" if session else output/"environment.json"
+                env=read_json(env_path)
+                if session:
+                    require(env["protocol_sha256"]==protocol_hash, f"Launch environment mismatch: {source}")
+                row = dict(campaign=f"{name}/{output.name}", family=family,
+                           instance_id=job["instance_id"], instance_hash=job["instance_hash"],
+                           instance_sha256=job["file_sha256"], instance_file=job["instance"],
+                           job_id=job["job_id"], seed=job["seed"], tests=job["tests"],
+                           method="RJT" if method=="rjt" else "cir", variant="cir" if method=="cir" else "",
+                           solver_configuration=job["solver_configuration"], profile=instance.get("profile",family),
+                           time_limit_seconds=job["time_seconds"], status=result.get("status","PENDING"),
+                           physical_certified_optimal=result.get("certified_optimal",False),
+                           scientific_protocol=protocol_hash, operational_epoch=protocol_hash,
+                           source_file=source.relative_to(ROOT).as_posix(), source_sha256=current_digest(source),
+                           protocol_file=path.relative_to(ROOT).as_posix(), protocol_file_sha256=current_digest(path),
+                           code_commit=env.get("code_commit"), execution_session=session,
+                           environment_sha256=current_digest(env_path), reference_exact=job.get("reference_exact"),
+                           reference_sources=json.dumps(job.get("reference_sources",[]),sort_keys=True),
+                           memory_reservation_bytes=job["reservation_bytes"])
+                fields=("attempt","attempted","termination_reason","feasibility_status","solver","solver_version",
+                        "julia_version","cplex_jl_version","computation_threads","warmup_seconds","initialization_seconds","initialization_excluding_warmup_seconds",
+                        "construction_seconds","diagram_preprocessing_seconds","preprocessing_seconds","relative_gap",
+                        "optimization_seconds","optimizer_time_limit_seconds","solver_seconds","policy_recovery_seconds",
+                        "in_procedure_policy_evaluation_seconds","process_wall_seconds","validation_seconds",
+                        "compilation_seconds","recompilation_seconds","gc_seconds","native_mip_gap","raw_status",
+                        "native_termination_status","native_primal_status","variables","constraints","milp_nodes",
+                        "evaluations","bound_evaluations","bound_time","evaluation_time","root_certificates","root_lower_bound","root_upper_bound",
+                        "allocated_bytes","peak_observed_rss_bytes","concurrency_max","concurrency_mean",
+                        "solve_concurrency_max","solve_concurrency_mean","expanded","pruned","maximum_depth",
+                        "cache_hits","cache_misses","objective_exact","policy_value_exact","lower_bound_exact",
+                        "upper_bound_exact","bound_scope","absolute_gap","validation_scope","policy_sha256",
+                        "consistent_bounds","exact_reference_agreement","elapsed_censored_seconds")
+                row.update({f:result[f] for f in fields if f in result})
+                row.update(elapsed_seconds=result.get("elapsed"), search_nodes=result.get("irbb_nodes"),
+                           physical_value=result.get("best_feasible_objective"), nominal_value=result.get("nominal_objective"),
+                           lower_bound=result.get("best_feasible_objective"), upper_bound=result.get("best_upper_bound"))
+                row.update({"cir_"+k:v for k,v in result.get("cir",{}).items()})
+                yield PROBLEMS[problem],family,row
+
+
+def merge_results(baseline, incoming):
+    def key(row):
+        return row["campaign"], row["job_id"]
+    rows={key(r):r for r in baseline}
+    require(len(rows)==len(baseline), "Duplicate result identity")
+    for row in incoming:
+        old=rows.get(key(row))
+        if old and certified(old):
+            require(row["status"]=="PENDING" or old["source_sha256"]==row["source_sha256"],
+                    "Attempt to replace a published certificate: "+row["job_id"])
+            continue
+        if not old or old["status"]=="PENDING" or row["status"]!="PENDING":
+            rows[key(row)]=row
+    return list(rows.values())
+
+
 def yes(value):
     return str(value).lower() == "true"
 
@@ -197,11 +321,12 @@ def summary(rows):
             ref = references.get((compatible_key(r), r["instance_sha256"]))
             if ref and r.get("elapsed_seconds") and float(r["elapsed_seconds"]) > 0 and exact(r) == exact(ref):
                 ratios.append(float(ref["elapsed_seconds"]) / float(r["elapsed_seconds"]))
-        yield dict(zip(GROUP, key), planned=len(group), observed=len(group)-stat["MISSING_RECORD"],
+        yield dict(zip(GROUP, key), planned=len(group), observed=len(group)-stat["MISSING_RECORD"]-stat["PENDING"],
                    attempted=sum(yes(r.get("attempted")) for r in group), physical_optimal=len(complete),
                    physical_feasible=sum(r.get("feasibility_status")=="FEASIBLE_EXACT_POLICY" for r in group),
                    nominal_only_optimal=sum(yes(r.get("nominal_model_only")) and r["status"]=="OPTIMAL" for r in group),
                    timeouts=stat["TIME_LIMIT"], errors=stat["ERROR"], missing=stat["MISSING_RECORD"],
+                   pending=stat["PENDING"],
                    status_counts=json.dumps(dict(sorted(stat.items())),sort_keys=True),
                    timed_optima=len(times), mean_seconds=statistics.mean(times) if times else None,
                    median_seconds=statistics.median(times) if times else None, gap_count=len(gaps),
@@ -241,7 +366,11 @@ def main_table(problem, family, rows):
                     times[key].append(float(row["elapsed_seconds"]))
             means = [f"{statistics.mean(values):.3f}" for _, values in sorted(times.items())]
             time = " / ".join(means) or "—"
-            cells.append(f"{time} ({len(optimal)}/{len(planned)})")
+            pending={r["instance_sha256"] for r in subset if r["status"]=="PENDING"}
+            terminal={r["instance_sha256"] for r in subset if r["status"] not in ("PENDING","MISSING_RECORD")}
+            remaining=len(pending-terminal)
+            suffix=f"; {remaining} pend." if remaining else ""
+            cells.append(f"{time} ({len(optimal)}/{len(planned)}){suffix}")
         table.append([str(size), *cells])
     return ["M", *methods], table
 
@@ -275,19 +404,31 @@ def main():
     p.add_argument("--from-archive", action="store_true", help="verify saved records and rebuild the active exports")
     args = p.parse_args()
     ex = list(ex_ante()) if args.from_archive else []
+    incoming=defaultdict(list)
+    for problem,family,row in active_results():
+        incoming[problem,family].append(row)
     tables = {}
+    exports = []
     for problem in (EX, SEQ):
         for family in CASES:
             folder = ROOT / "problems" / problem / "results" / family
             detail = folder / "results_by_instance.csv"
+            rows=read_csv(detail)
             if args.from_archive:
                 records = [r for r in ex if r["family"] == family] if problem == EX else list(sequential(family))
-                write_csv(detail, [r for r in records if active_method(problem, r)])
-            rows = read_csv(detail)
+                fresh=[r for r in records if active_method(problem,r)]
+                active_prefixes=tuple(study[0]+"/" for study in STUDIES.values())
+                rows=fresh+[r for r in rows if r["campaign"].startswith(active_prefixes)]
+            if incoming[problem,family]:
+                rows=merge_results(rows,incoming[problem,family])
             require(all(active_method(problem, r) for r in rows), f"Archived method in {detail}")
-            write_csv(folder / "summary.csv", list(summary(rows)))
             tables[problem, family] = main_table(problem, family, rows)
+            exports.append((folder,rows,list(summary(rows))))
             print(problem, family, len(rows), sum(certified(r) for r in rows))
+    for folder,rows,aggregated in exports:
+        if args.from_archive or incoming[folder.parents[1].name,folder.name]:
+            write_csv(folder/"results_by_instance.csv",rows)
+        write_csv(folder/"summary.csv",aggregated)
 
     publish_tables(tables)
 

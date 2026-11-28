@@ -19,3 +19,11 @@ Los resultados activos incluyen 190 registros ex ante y 163 secuenciales. El det
 - Verificamos por SHA-256 las 40 instancias originales secuenciales del catálogo a partir de los replays preservados y regeneramos por semilla las 25 informativas. El respaldo completo verificó su SHA-256 y la comparación con el tar confirmó la identidad de los datos brutos y de las referencias externas preservadas.
 
 El protocolo nuevo se identifica como `oil-active-v1`. La consolidación conserva las huellas de los protocolos históricos. No se ejecutaron campañas nuevas. Las ejecuciones históricas de Gurobi pendientes de licencia y la compilación del manuscrito con LaTeX quedaron fuera de la validación efectiva de esta etapa. Las tablas LaTeX se generan a partir de los mismos CSV que las tablas Markdown. [Arquitectura](architecture.md)
+
+## Campañas pendientes preparadas
+
+Los cuatro planes `pending-20261127-v1` contienen 40, 40, 40 y 15 trabajos, respectivamente. Los 135 están pendientes y carecen de intentos o resultados terminales. Se verificaron por SHA-256 las 120 coincidencias con las campañas definitivas y se generaron y validaron las primeras cinco aceptaciones de cada tamaño M=6–8 de la extensión informativa. Los 25 archivos y registros del manifiesto informativo original conservaron sus bytes. Los planes CIR originales incluyen 25 referencias exactas previas y los planes RJT incluyen 80.
+
+Pasaron 16 726 aserciones Julia y diez pruebas Python del planificador y del consolidado. Las pruebas sintéticas de los workers CIR y RJT certificaron ambos métodos con referencias físicas independientes, y una referencia cambiada produjo `EXACT_REFERENCE_MISMATCH`. CPLEX 22.1.1 abrió la licencia y superó la verificación del entorno. Las reservas de los tamaños grandes son estimaciones y el vigilante RSS aplica los límites por muestreo.
+
+`oil-active-v2` usa un máximo global de 12 procesos y los límites 12/8/4 por tamaño. La consolidación admite filas pendientes sin atribuirles tiempos ni certificados. Las campañas definitivas esperan lanzamiento manual. [Guía y configuración](pending_campaigns.md)

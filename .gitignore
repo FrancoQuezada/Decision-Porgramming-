@@ -14,6 +14,7 @@
 !/scripts/
 !/scripts/*.py
 !/scripts/*.jl
+!/scripts/run_missing_campaigns.sh
 !/scripts/campaign/
 !/scripts/campaign/*.py
 !/scripts/campaign/*.jl
@@ -51,6 +52,7 @@
 !/problems/oil_wildcatter/instances/informative/B_standard_*.toml
 !/problems/sequential_oil_wildcatter/instances/informative/seq_info_*.toml
 !/problems/sequential_oil_wildcatter/instances/informative/manifest.toml
+!/problems/sequential_oil_wildcatter/instances/informative/extension_manifest.toml
 !/problems/maintenance/instances/phase3/*.toml
 !/problems/*/results/**/README.md
 !/problems/*/results/**/results_by_instance.csv

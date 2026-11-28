@@ -75,6 +75,7 @@ function solve_rjt(x::OilInstance; sequential=false, optimizer=HiGHS.Optimizer,
     big(size(x.reports,3)+1)^ntests(x)<=max_policy_rows || throw(ArgumentError("RJT policy size guard"))
     start=time_ns(); DP=DecisionProgramming
     diagram=oil_diagram(x;sequential)
+    diagram_time=(time_ns()-start)/1e9
     model=Model(optimizer); configure_oil_optimizer!(model,optimizer,time_limit,silent)
     z=DP.DecisionVariables(model,diagram;names=false)
     mu=DP.RJTVariables(model,diagram,z;names=false)
@@ -82,14 +83,17 @@ function solve_rjt(x::OilInstance; sequential=false, optimizer=HiGHS.Optimizer,
     @objective(model,Max,ev)
     build=(time_ns()-start)/1e9
     oil_remaining_time_limit!(model,total_time_limit,start)
+    solver_budget=time_limit_sec(model)
     optstart=time_ns(); optimize!(model); optimization=(time_ns()-optstart)/1e9
     diagnostics=oil_mip_diagnostics(model,0.)
     result=merge(diagnostics,(policy=nothing,policy_value=nothing,lower_bound=nothing,
         shift=0.,elapsed=(time_ns()-start)/1e9,preprocessing_time=0.,build_time=build,
         solve_time=optimization,solver_time=solve_time(model),variables=num_variables(model),
         constraints=num_constraints(model;count_variable_in_set_constraints=false),
-        utility_coefficient_correction=correction))
+        utility_coefficient_correction=correction,diagram_preprocessing_time=diagram_time,
+        optimizer_time_limit=solver_budget))
     diagnostics.has_solution || return result
+    recovery_start=time_ns()
     nr=size(x.reports,3); m=ntests(x)
     policy=if sequential
         testing=Dict{SequentialOilKey,Bool}()
@@ -112,8 +116,11 @@ function solve_rjt(x::OilInstance; sequential=false, optimizer=HiGHS.Optimizer,
         end
         OilPolicy(mask,rule)
     end
+    recovered=time_ns()
     physical=evaluate_policy(x,policy)
     merge(result,(policy=policy,policy_value=physical,lower_bound=Float64(physical),
+        policy_recovery_time=(recovered-recovery_start)/1e9,
+        in_procedure_policy_evaluation_time=(time_ns()-recovered)/1e9,
         elapsed=(time_ns()-start)/1e9))
 end
 

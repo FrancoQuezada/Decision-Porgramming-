@@ -23,7 +23,9 @@ ROOT = Path(__file__).resolve().parents[2]
 THREAD_ENV = {k: "1" for k in ("JULIA_NUM_THREADS", "OPENBLAS_NUM_THREADS",
     "OMP_NUM_THREADS", "MKL_NUM_THREADS", "VECLIB_MAXIMUM_THREADS", "BLIS_NUM_THREADS")}
 RETRYABLE = {"INTERRUPTED"}
+MEMORY_STOPS = {"MEMORY_LIMIT", "GLOBAL_MEMORY_LIMIT", "SYSTEM_MEMORY_PRESSURE", "OUT_OF_MEMORY"}
 FAILED = {"ERROR", "WORKER_EXIT", "INITIALIZATION_TIMEOUT", "VALIDATION_TIMEOUT"}
+RETRY_ON_REQUEST = FAILED | MEMORY_STOPS | {"TIME_LIMIT"}
 
 def read_toml(path):
     return toml.loads(Path(path).read_text())
@@ -158,59 +160,112 @@ def recover_completed(jobs, output,c):
             completed_limits(row,c)
             atomic_json(terminal_path(output,job), row)
         elif final.exists():
-            row = dict(job, **read_toml(final), attempted=True, checkpoint_available=True,
+            plan = json.loads((folder / "job.json").read_text())
+            row = dict(plan, **read_toml(final), attempt=int(folder.name), attempted=True, checkpoint_available=True,
                        parent_metrics_unavailable=True, recovered_after_scheduler_exit=True)
             if row.get('self_high_water_bytes'):
                 row['process_high_water_bytes'] = row['self_high_water_bytes']
                 row['peak_observed_rss_bytes'] = row['self_high_water_bytes']
             finalize_gap(row,c)
             completed_limits(row,c)
+            atomic_json(record,row)
             atomic_json(terminal_path(output,job),row)
 
 
 def job_states(jobs, output):
     results = read_results(output)
-    counts = dict(pending=0, running=0, interrupted=0, failed=0, completed=0)
+    counts = dict(pending=0, running=0, interrupted=0, failed=0, completed=0,
+                  certified=0, timeouts=0, memory_limits=0, resource_exclusions=0)
     for job in jobs:
-        row = results.get(job['job_id'])
-        if row:
-            status = row['status']
-            category = 'interrupted' if status == 'INTERRUPTED' else 'failed' if status in FAILED else 'completed'
+        row = results.get(job["job_id"])
+        markers = list((output/"attempts"/job["job_id"]).glob("*/running.json"))
+        status = row["status"] if row else None
+        if any(live_marker(marker) for marker in markers):
+            category = "running"
+        elif status=="INTERRUPTED" or (not row and markers):
+            category = "interrupted"
+        elif status in FAILED:
+            category = "failed"
         else:
-            category = 'pending'
-            for marker in (output / 'attempts' / job['job_id']).glob('*/running.json'):
-                try:
-                    if live_marker(marker):
-                        category = 'running'
-                    else:
-                        category = 'interrupted'
-                except (FileNotFoundError, KeyError):
-                    category = 'interrupted'
+            category = "completed" if row else "pending"
+        counts["certified"] += status=="OPTIMAL" and row.get("certified_optimal") is True
+        counts["timeouts"] += status=="TIME_LIMIT"
+        counts["memory_limits"] += status in MEMORY_STOPS
+        counts["resource_exclusions"] += status=="SKIPPED_RESOURCE"
         counts[category] += 1
     return counts
 
 
-def execute_campaign(jobs, c, output, protocol, command_factory, memory_reader=available_memory,
-                     retry_failed=False, event_callback=None, resource_probe=None, memory_fence=None):
-    """command_factory injection is solely for isolated infrastructure tests."""
-    output.mkdir(parents=True, exist_ok=True)
-    with (output / '.scheduler.lock').open('a') as lock:
+@contextlib.contextmanager
+def scheduler_lock():
+    """One admission budget for all Oil schedulers in this workspace."""
+    directory = ROOT / "experiments/results"
+    directory.mkdir(parents=True, exist_ok=True)
+    with (directory / ".oil-scheduler.lock").open("a") as lock:
         try:
             fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
+        except BlockingIOError as exc:
+            raise RuntimeError("Another Oil scheduler holds the global resource lock") from exc
+        for marker in directory.glob("**/attempts/*/*/running.json"):
+            if live_marker(marker):
+                raise RuntimeError(f"A previous scheduler still has a live worker: {marker}")
+        yield lock
+
+
+def monitoring_status(jobs, output):
+    counts = job_states(jobs, output)
+    now = time.monotonic()
+    snapshot = output / "scheduler_state.json"
+    state = json.loads(snapshot.read_text()) if snapshot.exists() else {}
+    active = []
+    for job in jobs:
+        for marker in (output / "attempts" / job["job_id"]).glob("*/running.json"):
+            if live_marker(marker):
+                try:
+                    record = json.loads(marker.read_text())
+                except FileNotFoundError:
+                    continue
+                active.append(dict(job_id=job["job_id"], instance=job["instance_id"],
+                                   method=job["method"], tests=job["tests"], pid=record["pid"],
+                                   elapsed_seconds=max(0, now-record["launch_monotonic"])
+                                   if "launch_monotonic" in record else None))
+    state.pop("blocked_jobs", None)
+    state["state"] = "RUNNING" if active else state.get("state", "PREPARED")
+    if not active and state["state"]=="RUNNING":
+        state["state"]="WAITING_RESOURCES" if counts["pending"] else "INTERRUPTED"
+    state["available_memory_bytes"] = available_memory()
+    state["active_jobs"] = active
+    state["experimental_rss_bytes"] = state.get("experimental_rss_bytes") if active else 0
+    return dict(campaign=output.name, directory=str(output), total=len(jobs), **counts, **state)
+
+
+def execute_campaign(jobs, c, output, protocol, command_factory, memory_reader=available_memory,
+                     retry_failed=False, event_callback=None, resource_probe=None, memory_fence=None, lock=None, session=None):
+    """command_factory injection is solely for isolated infrastructure tests."""
+    output.mkdir(parents=True, exist_ok=True)
+    with scheduler_lock() if lock is None else contextlib.nullcontext(), \
+            (output / '.scheduler.lock').open('a') as local_lock:
+        try:
+            fcntl.flock(local_lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
         except BlockingIOError:
             raise RuntimeError('Another scheduler holds this campaign lock')
         provenance=campaign_protocol.authorize_execution(output,protocol,atomic_json)
+        if session is not None:
+            provenance["execution_session"]=session
+        max_workers=min(c["hardware"]["max_concurrent_jobs"],len(os.sched_getaffinity(0)))
         recover_completed(jobs,output,c)
         existing = read_results(output)
         queue = [j for j in jobs if j['job_id'] not in existing or
                  existing[j['job_id']]['status'] in RETRYABLE or
-                 (retry_failed and existing[j['job_id']]['status'] in FAILED)]
+                 (retry_failed and existing[j['job_id']]['status'] in RETRY_ON_REQUEST)]
         for job in queue:
             for marker in (output / 'attempts' / job['job_id']).glob('*/running.json'):
                 if live_marker(marker):
                     raise RuntimeError('Previous worker is still alive; wait for cleanup before resuming: ' + job['job_id'])
         active = []
         lifetimes = []
+        start = time.monotonic()
+        last_snapshot = 0
         last_notice = 0
         last_target_notice = float('-inf')
         idle_since = None
@@ -269,6 +324,10 @@ def execute_campaign(jobs, c, output, protocol, command_factory, memory_reader=a
                        concurrency_mean=observed['mean'])
             if 'started' in a:
                 row['initialization_seconds'] = a['started'] - a['launch']
+                warmup=read_toml(folder/'started.toml').get('warmup_seconds')
+                if warmup is not None:
+                    row['warmup_seconds']=warmup
+                    row['initialization_excluding_warmup_seconds']=max(0,row['initialization_seconds']-warmup)
                 end = min(a['lifetime'][1], a['started'] + row.get('elapsed', a['lifetime'][1] - a['started']))
                 solve_concurrency = concurrency_stats(lifetimes, a['started'], end)
                 row.update(solve_concurrency_min=solve_concurrency['min'], solve_concurrency_max=solve_concurrency['max'],
@@ -297,6 +356,11 @@ def execute_campaign(jobs, c, output, protocol, command_factory, memory_reader=a
             worker['peak']=max(worker['peak'],worker['rss'])
             worker['hwm']=max(worker['hwm'],hwm)
             worker['memory_samples']+=1
+
+        def snapshot(state, now, **extra):
+            atomic_json(output/'scheduler_state.json', dict(state=state, queued=len(queue),
+                active=len(active), elapsed_seconds=now-start, experimental_rss_bytes=sum(a['rss'] for a in active),
+                **provenance, **extra))
 
         def refresh_memory():
             for worker in active:
@@ -346,7 +410,7 @@ def execute_campaign(jobs, c, output, protocol, command_factory, memory_reader=a
                 available_snapshot=memory_reader()
                 denied=set()
                 for job in list(queue):
-                    if len(active)>=c['hardware']['max_concurrent_jobs']:
+                    if len(active)>=max_workers:
                         break
                     if permanent_exclusion(job, c):
                         row = dict(job, **provenance,status='SKIPPED_RESOURCE', termination_reason='ESTIMATED_MEMORY_EXCEEDS_BUDGET',
@@ -386,13 +450,6 @@ def execute_campaign(jobs, c, output, protocol, command_factory, memory_reader=a
                             fence.stop()
                             fence.close()
                         raise
-                    # Guard PID reuse in read-only status/orphan recovery.
-                    try:
-                        ticks = Path(f'/proc/{proc.pid}/stat').read_text().split(') ', 1)[1].split()[19]
-                    except FileNotFoundError:
-                        ticks = None
-                    atomic_json(folder / 'running.json', dict(pid=proc.pid, proc_start_ticks=ticks,
-                                                            scheduler_pid=os.getpid()))
                     lifetime = [launch, float('inf')]
                     lifetimes.append(lifetime)
                     active.append(dict(job=job, proc=proc, folder=folder, log=worker_log, launch=launch,
@@ -400,6 +457,13 @@ def execute_campaign(jobs, c, output, protocol, command_factory, memory_reader=a
                                        attempt=attempt, rss=0, peak=0, hwm=0,memory_samples=0,
                                        memory_fence=fence,
                                        sampler=ProcessTreeSampler(proc.pid,c['execution']['tree_scan_seconds'])))
+                    # Guard PID reuse in read-only status/orphan recovery.
+                    try:
+                        ticks = Path(f'/proc/{proc.pid}/stat').read_text().split(') ', 1)[1].split()[19]
+                    except FileNotFoundError:
+                        ticks = None
+                    atomic_json(folder / 'running.json', dict(pid=proc.pid, proc_start_ticks=ticks,
+                                                            scheduler_pid=os.getpid(), launch_monotonic=launch))
                     queue[:]=[j for j in queue if j['job_id']!=job['job_id']]
                     event('launched', job_id=job['job_id'], pid=proc.pid, concurrency=len(active))
                 if active or not queue:
@@ -423,16 +487,17 @@ def execute_campaign(jobs, c, output, protocol, command_factory, memory_reader=a
                     blocked=[admission_details(j,active,c,available) for j in queue]
                     event('queued',count=len(queue),active=len(active),blocked_jobs=blocked)
                     print(f'{len(queue)} queued; {len(active)} active; '+explain_block(blocked[0]),flush=True)
-                    atomic_json(output/'scheduler_state.json',dict(state='WAITING_RESOURCES',queued=len(queue),
-                        active=len(active),blocked_jobs=blocked,**provenance))
+                    snapshot('WAITING_RESOURCES', now, blocked_jobs=blocked)
                     last_notice = now
                 if queue and not active and time.monotonic()-idle_since>=c['execution']['idle_timeout_seconds']:
                     event('resource_blocked',count=len(queue),idle_seconds=time.monotonic()-idle_since)
                     print('RESOURCE_BLOCKED: idle timeout reached; queued jobs remain pending. Resume after resources are available.',flush=True)
-                    atomic_json(output/'scheduler_state.json',dict(state='RESOURCE_BLOCKED',queued=len(queue),active=0,
-                        blocked_jobs=blocked,**provenance))
+                    snapshot('RESOURCE_BLOCKED', now, blocked_jobs=blocked)
                     resource_blocked=True
                     break
+                if now-last_snapshot >= 1:
+                    snapshot('RUNNING' if active else 'WAITING_RESOURCES', now)
+                    last_snapshot=now
                 if queue or active:
                     time.sleep(max(0,c['execution']['poll_seconds']-(time.monotonic()-now)))
         except KeyboardInterrupt:
@@ -446,6 +511,6 @@ def execute_campaign(jobs, c, output, protocol, command_factory, memory_reader=a
             for sig, handler in old_handlers.items():
                 signal.signal(sig, handler)
         if not resource_blocked:
-            atomic_json(output/'scheduler_state.json',dict(state='INTERRUPTED' if cancelled else 'COMPLETE',
-                queued=len(queue),active=0,**provenance))
+            active.clear()
+            snapshot('INTERRUPTED' if cancelled else 'COMPLETE', time.monotonic())
         return 130 if cancelled else 75 if resource_blocked else 0

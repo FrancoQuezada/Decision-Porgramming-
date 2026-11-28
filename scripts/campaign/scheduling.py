@@ -14,7 +14,7 @@ def admission_details(job,active,c,available):
     h=c['hardware']
     resident=sum(a.get('rss',0) for a in active)
     margin=c['memory_estimates']['rss_growth_margin_gib']*GIB
-    committed=sum(a['rss']+margin if a.get('rss',0)>0 else launch_memory(a['job'],c) for a in active)
+    committed=sum(max(a.get('rss',0)+margin, launch_memory(a['job'],c)) for a in active)
     candidate=launch_memory(job,c)
     # MemAvailable already excludes resident pages. Reserve only additional growth.
     unresident=committed-resident
